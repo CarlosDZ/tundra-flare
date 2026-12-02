@@ -2,10 +2,11 @@
 pkgname=tundra-flare
 version=0.1
 revision=0
-depends="tundra-libconf>=0.1_0"
+depends="tundra-libconf>=0.1_0 tundra-libblueice>=0.1_0"
 build_style=gnu-makefile
 make_check_target=check-unit
-makedepends="tundra-libconf-devel"
+hostmakedepends="pkg-config"
+makedepends="tundra-libconf-devel tundra-libblueice-devel systemd-devel"
 short_desc="Alerts and notifications of Tundra OS"
 maintainer="Tundra OS <CarlosDZ@tundra>"
 license="GPL-3.0-or-later"

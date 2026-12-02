@@ -1,6 +1,198 @@
+#include <errno.h>
+#include <poll.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
 
+#include "alerts.h"
 #include "cli.h"
+#include "netd.h"
+#include "notify.h"
+#include "state.h"
+
+#define POLICY_PATH "/etc/tundra/flare"
+#define NETD_PATH "/run/tundra/network.socket"
+#define FILE_MAX (1 << 16)
+
+static struct {
+	struct state st;
+	struct netd netd;
+	struct notify *notify;
+	int headless, dirty;
+} f;
+
+static const char *setting(const char *name, const char *fallback) {
+#ifdef FLARE_TEST
+	const char *v = getenv(name);
+	if (v)
+		return v;
+#else
+	(void)name;
+#endif
+	return fallback;
+}
+
+static int64_t now_ms(void) {
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static void load_policy(struct policy *p) {
+	const char *path = setting("FLARE_POLICY", POLICY_PATH);
+	char *buf = malloc(FILE_MAX), err[128];
+	FILE *in = buf ? fopen(path, "re") : NULL;
+	size_t n = in ? fread(buf, 1, FILE_MAX, in) : 0;
+	if (in)
+		fclose(in);
+	policy_default(p);
+	if (buf && in && policy_parse(buf, n, p, err, sizeof(err)) < 0) {
+		fprintf(stderr, "tundra-flare: %s: %s; the default policy instead\n",
+		        path, err);
+		policy_default(p);
+	}
+	free(buf);
+}
+
+static void changed(void *data) {
+	(void)data;
+	f.dirty = 1;
+}
+
+static void on_line(void *data, const char *line) {
+	struct alert_msg m;
+	(void)data;
+	if (alerts_line(line, &m) < 0)
+		return;
+	if (m.kind == ALERT_NEW)
+		state_alert(&f.st, &m);
+	else
+		state_alert_closed(&f.st, m.id);
+	f.dirty = 1;
+}
+
+static void apply(const struct acts *acts) {
+	for (int i = 0; i < acts->n; i++) {
+		const struct act *a = &acts->a[i];
+		if (a->kind == ACT_NETD_REPLY)
+			netd_reply(&f.netd, a->src, a->key);
+		else if (a->kind == ACT_DBUS_CLOSED || a->kind == ACT_DBUS_ACTION) {
+			if (f.notify)
+				notify_emit(f.notify, a);
+		}
+	}
+	if (acts->n)
+		f.dirty = 1;
+}
+
+static void show(void) {
+	unsigned ids[QUEUE_MAX];
+	int n = state_visible(&f.st, ids);
+	if (!f.headless)
+		return;
+	printf("notices %d focus %u\n", n, f.st.focus);
+	for (int i = 0; i < n; i++) {
+		const struct item *it = state_item(&f.st, ids[i]);
+		const struct notice *q = queue_find(&f.st.queue, ids[i]);
+		printf("notice %u %s %d %s %s|%s|", it->id,
+		       it->origin == ORIGIN_NETWORKD ? "networkd" : "dbus", q->weight,
+		       q->color, it->title, it->body);
+		for (int k = 0; k < it->noptions; k++)
+			printf("%s%s", k ? "," : "", it->label[k]);
+		printf("\n");
+	}
+	fflush(stdout);
+}
+
+static void command(const char *line) {
+	struct acts acts = {.n = 0};
+	int n;
+	if (!strcmp(line, "attend"))
+		state_attend(&f.st, &acts);
+	else if (sscanf(line, "answer %d", &n) == 1)
+		state_answer(&f.st, n, &acts);
+	else if (!strcmp(line, "escape"))
+		state_escape(&f.st, &acts);
+	else if (!strcmp(line, "lock") || !strcmp(line, "unlock"))
+		state_lock(&f.st, line[0] == 'l', now_ms(), &acts);
+	apply(&acts);
+	f.dirty = 1;
+}
+
+static int read_commands(void) {
+	static char buf[512];
+	static size_t len;
+	ssize_t k = read(0, buf + len, sizeof(buf) - 1 - len);
+	if (k <= 0)
+		return k < 0 && errno == EINTR ? 0 : -1;
+	len += (size_t)k;
+	char *start = buf, *nl;
+	while ((nl = memchr(start, '\n', len - (size_t)(start - buf)))) {
+		*nl = '\0';
+		command(start);
+		start = nl + 1;
+	}
+	len -= (size_t)(start - buf);
+	memmove(buf, start, len);
+	if (len == sizeof(buf) - 1)
+		len = 0;
+	return 0;
+}
+
+static int sooner(int a, int b) {
+	return a < 0 ? b : b < 0 ? a : a < b ? a : b;
+}
+
+static int run(void) {
+	struct policy p;
+	load_policy(&p);
+	state_init(&f.st, &p);
+#ifdef FLARE_TEST
+	f.headless = getenv("FLARE_HEADLESS") != NULL;
+#endif
+	if (!f.headless) {
+		fprintf(stderr, "tundra-flare: nothing to draw with yet\n");
+		return 1;
+	}
+	netd_init(&f.netd, setting("FLARE_NETD", NETD_PATH));
+	f.notify = notify_open(&f.st, changed, NULL);
+	f.dirty = 1;
+	for (;;) {
+		int64_t now = now_ms();
+		struct acts acts = {.n = 0};
+		netd_connect(&f.netd, now);
+		state_shown(&f.st, now);
+		state_expire(&f.st, now, &acts);
+		apply(&acts);
+		if (f.dirty) {
+			f.dirty = 0;
+			state_shown(&f.st, now);
+			show();
+		}
+		int64_t due = queue_next_expiry(&f.st.queue);
+		int wait = due == NOTICE_NEVER ? -1 : (int)(due > now ? due - now : 0);
+		if (f.netd.fd < 0)
+			wait = sooner(wait, (int)(f.netd.retry_at - now));
+		if (f.notify)
+			wait = sooner(wait, notify_wait_ms(f.notify));
+		struct pollfd pf[3] = {{f.netd.fd, POLLIN, 0},
+		                       {f.notify ? notify_fd(f.notify) : -1, POLLIN, 0},
+		                       {f.headless ? 0 : -1, POLLIN, 0}};
+		if (poll(pf, 3, wait) < 0 && errno != EINTR)
+			return 1;
+		if (pf[0].revents)
+			netd_read(&f.netd, now_ms(), on_line, NULL);
+		if (f.notify)
+			notify_process(f.notify);
+		if (pf[2].revents && read_commands() < 0)
+			break;
+	}
+	netd_close(&f.netd);
+	notify_free(f.notify);
+	return 0;
+}
 
 int main(int argc, char **argv) {
 	switch (cli_parse(argc, argv)) {
@@ -11,8 +203,7 @@ int main(int argc, char **argv) {
 		cli_usage(stdout);
 		return 0;
 	case CLI_RUN:
-		fprintf(stderr, "tundra-flare: nothing to show yet\n");
-		return 1;
+		return run();
 	default:
 		cli_usage(stderr);
 		return 2;
