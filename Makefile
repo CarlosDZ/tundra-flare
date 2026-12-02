@@ -5,6 +5,14 @@ TUNDRA_STD  = -std=c11
 TUNDRA_DEFS = -D_GNU_SOURCE -DTUNDRA_FLARE_VERSION=\"$(VERSION)\"
 TUNDRA_INC  = -Isrc
 
+CONF_DEV ?= $(wildcard ../tundra-libconf)
+DEV_BUILDS = $(foreach d,$(CONF_DEV),$(abspath $(d))/build)
+TUNDRA_INC += $(foreach d,$(CONF_DEV),-I$(d)/include)
+TUNDRA_LIBS = $(DEV_BUILDS:%=-L%) -ltundra-conf
+TEST_RPATH = $(DEV_BUILDS:%=-Wl,-rpath,%)
+empty :=
+TEST_ENV = $(if $(DEV_BUILDS),LD_LIBRARY_PATH=$(subst $(empty) ,:,$(strip $(DEV_BUILDS))))
+
 CFLAGS ?= -Wall -Wextra -O2
 
 TARGET = tundra-flare
@@ -18,7 +26,7 @@ DEPS = $(OBJS:.o=.d)
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(TUNDRA_LIBS)
 
 $(BUILD)/%.o: src/%.c
 	@mkdir -p $(dir $@)
@@ -39,14 +47,14 @@ UNIT_TESTS = $(patsubst tests/unit/%.c,$(TEST_BUILD)/unit/%,$(wildcard tests/uni
 $(TEST_BUILD)/unit/%: tests/unit/%.c $(wildcard tests/unit/*.h) $(SRCS) $(HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(TUNDRA_STD) $(CFLAGS) $(UNIT_FLAGS) $(TUNDRA_INC) -Itests/unit \
-		$(TUNDRA_DEFS) -o $@ $<
+		$(TUNDRA_DEFS) -o $@ $< $(TUNDRA_LIBS) $(TEST_RPATH)
 
 check-unit: $(UNIT_TESTS)
 	@rc=0; for t in $(UNIT_TESTS); do echo "# $$t"; $$t || rc=1; done; \
 		exit $$rc
 
 check: check-unit all
-	@./$(TARGET) --version | grep -qx "tundra-flare $(VERSION)" && \
+	@$(TEST_ENV) ./$(TARGET) --version | grep -qx "tundra-flare $(VERSION)" && \
 		echo "ok - tundra-flare --version" || \
 		{ echo "not ok - tundra-flare --version"; exit 1; }
 
