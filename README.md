@@ -45,7 +45,8 @@ their number, lit while it has the keyboard and dim over the lock. A red notice
 while it waits. Notices slide in and out on the right in 150 ms, and the others
 slide to their places.
 
-The answers that tundra-networkd may offer are drawings of the toa format in
+The answers that tundra-networkd may offer, `force`, `disconnect` and `ack`,
+are drawings of the toa format in
 `/usr/share/tundra/flare/art/answers.toa`, one animation named as each answer;
 one of the same name in `~/.config/tundra/flare/art` goes instead. Those of
 D-Bus are a frame with their label in `ui`. The digits are the `font.toa` of

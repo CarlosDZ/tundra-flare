@@ -79,6 +79,15 @@ int main(void) {
 	    look_load(&l, 24) == 0 && l.lay.k == 3 && l.digits.mask &&
 	        l.answers.art,
 	    "the fonts, the digits of the header and the drawings of the answers");
+	struct item probe = {.origin = ORIGIN_NETWORKD, .noptions = 3};
+	static const char *const daemon[] = {"force", "disconnect", "ack"};
+	int every = 1, aw, ah;
+	for (int i = 0; i < 3; i++) {
+		snprintf(probe.key[i], sizeof(probe.key[i]), "%s", daemon[i]);
+		every &= answer_art(&l, &probe, i, &aw, &ah) && ah == LAYOUT_ROWS;
+	}
+	CHECK(every, "every answer a daemon may offer is drawn, all of one size: "
+	             "force, disconnect and ack");
 	struct policy pol;
 	char why[128];
 	static const char rules[] = "networkd {\n\tcolors = warn alert\n"
