@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -10,6 +11,7 @@
 #include "cli.h"
 #include "netd.h"
 #include "notify.h"
+#include "sandbox.h"
 #include "screen.h"
 #include "state.h"
 
@@ -156,7 +158,21 @@ static int run(void) {
 	if (!f.headless && screen_open(&f.st, apply) < 0)
 		return 1;
 	netd_init(&f.netd, setting("FLARE_NETD", NETD_PATH));
+	netd_connect(&f.netd, now_ms());
 	f.notify = notify_open(&f.st, changed, NULL);
+	if (sandbox_enter() < 0) {
+		fprintf(stderr, "tundra-flare: cannot confine itself\n");
+		return 1;
+	}
+#ifdef FLARE_TEST
+	const char *probe = getenv("FLARE_PROBE");
+	if (probe) {
+		int fd = socket(AF_INET, SOCK_STREAM, 0);
+		fprintf(stderr, "probe inet %s\n", fd < 0 ? "refused" : "allowed");
+		if (!strcmp(probe, "exec"))
+			execl("/bin/true", "true", (char *)NULL);
+	}
+#endif
 	f.dirty = 1;
 	for (;;) {
 		int64_t now = now_ms();

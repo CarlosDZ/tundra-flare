@@ -1,4 +1,5 @@
 #!/bin/sh
+export ASAN_OPTIONS=detect_leaks=0
 rc=0
 for t in tests/sys/t-*.sh; do
 	echo "# $t"

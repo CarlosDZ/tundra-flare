@@ -179,7 +179,15 @@ struct notify *notify_open(struct state *st, void (*changed)(void *),
 	n->st = st;
 	n->changed = changed;
 	n->data = data;
-	if (sd_bus_open_user(&n->bus) < 0 ||
+	char address[512];
+	const char *env = getenv("DBUS_SESSION_BUS_ADDRESS");
+	const char *run = getenv("XDG_RUNTIME_DIR");
+	if (env && *env)
+		snprintf(address, sizeof(address), "%s", env);
+	else
+		snprintf(address, sizeof(address), "unix:path=%s/bus", run ? run : "");
+	if (sd_bus_new(&n->bus) < 0 || sd_bus_set_address(n->bus, address) < 0 ||
+	    sd_bus_set_bus_client(n->bus, 1) < 0 || sd_bus_start(n->bus) < 0 ||
 	    sd_bus_add_object_vtable(n->bus, &n->slot, NOTIFY_PATH, NOTIFY_NAME,
 	                             vtable, n) < 0 ||
 	    sd_bus_request_name(n->bus, NOTIFY_NAME, 0) < 0) {

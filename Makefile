@@ -7,7 +7,7 @@ TUNDRA_INC  = -Isrc
 
 PKG_CONFIG ?= pkg-config
 WAYLAND_SCANNER ?= wayland-scanner
-TUNDRA_WL_PKGS = wayland-client xkbcommon libsystemd
+TUNDRA_WL_PKGS = wayland-client xkbcommon libsystemd libseccomp
 
 CONF_DEV ?= $(wildcard ../tundra-libconf)
 BLUEICE_DEV ?= $(wildcard ../tundra-libblueice)
@@ -104,8 +104,12 @@ check: check-unit all $(TEST_FLARE)
 PREFIX ?= /usr
 DESTDIR ?=
 
+SYSCONFDIR ?= /etc
+
 install: $(TARGET)
 	install -Dm755 $(TARGET) $(DESTDIR)$(PREFIX)/bin/$(TARGET)
+	[ -e $(DESTDIR)$(SYSCONFDIR)/tundra/flare ] || \
+		install -Dm644 data/flare $(DESTDIR)$(SYSCONFDIR)/tundra/flare
 	install -Dm644 LICENSE $(DESTDIR)$(PREFIX)/share/licenses/$(TARGET)/LICENSE
 
 uninstall:

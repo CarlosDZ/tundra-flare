@@ -59,5 +59,14 @@ int main(void) {
 	          parse("dbus {\n\tcolors = Red!\n}\n") < 0 &&
 	          parse("pass = yes\n") < 0,
 	      "bad weights, lives, lock, colors and keys outside a block");
+	FILE *f = fopen("data/flare", "r");
+	char buf[4096];
+	size_t n = f ? fread(buf, 1, sizeof(buf), f) : 0;
+	if (f)
+		fclose(f);
+	CHECK(n && policy_parse(buf, n, &p, err, sizeof(err)) == 0 &&
+	          !p.dbus.locked && p.networkd.locked && p.networkd.ncolors == 2 &&
+	          p.blueice.wmax == 255,
+	      "the policy that comes with flare");
 	return test_summary();
 }

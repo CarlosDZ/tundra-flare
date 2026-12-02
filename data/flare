@@ -1,0 +1,31 @@
+dbus {
+	pass = yes
+	colors = accent warn
+	fallback = accent
+	life = 10
+	options = yes
+	weight = 0 100
+	critical = 100
+	locked = hide
+}
+
+networkd {
+	pass = yes
+	colors = warn alert
+	fallback = warn
+	life = attended
+	options = yes
+	weight = 0 140
+	locked = show
+}
+
+blueice {
+	pass = yes
+	colors = warn alert
+	fallback = alert
+	life = attended
+	options = yes
+	weight = 0 255
+	locked = show
+}
+

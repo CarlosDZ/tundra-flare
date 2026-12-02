@@ -1,0 +1,8 @@
+case "${ACTION}" in
+post)
+	if getent group network >/dev/null; then
+		chgrp network usr/bin/tundra-flare
+		chmod 2755 usr/bin/tundra-flare
+	fi
+	;;
+esac

@@ -2,12 +2,14 @@
 pkgname=tundra-flare
 version=0.1
 revision=0
-depends="tundra-libconf>=0.1_0 tundra-libblueice>=0.1_0 tundra-libdraw>=0.5_1"
+depends="tundra-libconf>=0.1_0 tundra-libblueice>=0.1_0 tundra-libdraw>=0.5_1 libseccomp"
 build_style=gnu-makefile
 make_check_target=check-unit
+conf_files="/etc/tundra/flare"
 hostmakedepends="pkg-config wayland-devel"
 makedepends="tundra-libconf-devel tundra-libblueice-devel tundra-libdraw-devel
- systemd-devel wayland-devel wayland-protocols libxkbcommon-devel"
+ systemd-devel wayland-devel wayland-protocols libxkbcommon-devel
+ libseccomp-devel"
 short_desc="Alerts and notifications of Tundra OS"
 maintainer="Tundra OS <CarlosDZ@tundra>"
 license="GPL-3.0-or-later"

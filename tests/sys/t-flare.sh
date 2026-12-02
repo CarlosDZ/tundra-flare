@@ -139,6 +139,10 @@ check "unlocked, it shows: its life did not run while hidden" \
 	waits shows "Mail||"
 
 exec 3>&-
+FLARE_PROBE=inet "$B/build/test/tundra-flare" </dev/null >/dev/null 2>"$WORK/probe"
+check "confined: no socket but AF_UNIX" grep -qx "probe inet refused" "$WORK/probe"
+FLARE_PROBE=exec "$B/build/test/tundra-flare" </dev/null >/dev/null 2>&1
+check "and running a program kills it" test "$?" = 159
 kill $flare $mon $fake 2>/dev/null
 wait $flare 2>/dev/null
 grep -v "^$" "$WORK/err" | sed 's/^/# /'
