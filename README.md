@@ -2,7 +2,9 @@
 
 The alerts and notifications of Tundra OS (ADR-037): those of the daemons, from
 their sockets, and those of programs, over D-Bus. borealis starts it and lets
-it alone draw above everything; it never takes the keyboard by itself.
+it alone draw above everything; it never takes the keyboard by itself. Where
+the notices go is up to borealis: under its header, their right edge with the
+header's, on the screen that has the focus.
 
 ## Usage
 

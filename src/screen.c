@@ -113,7 +113,6 @@ static const struct zwlr_layer_surface_v1_listener layer_listener = {
     layer_configure, layer_closed};
 
 static void make_surface(void) {
-	int m = s.look.line;
 	s.surface = wl_compositor_create_surface(s.comp);
 	s.layer = zwlr_layer_shell_v1_get_layer_surface(
 	    s.shell, s.surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "flare");
@@ -121,7 +120,6 @@ static void make_surface(void) {
 	zwlr_layer_surface_v1_set_anchor(s.layer,
 	                                 ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
 	                                     ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-	zwlr_layer_surface_v1_set_margin(s.layer, 2 * m, m, 0, 0);
 	s.exclusive = -1;
 }
 
