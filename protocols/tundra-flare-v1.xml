@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="tundra_flare_v1">
+  <interface name="tundra_flare_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <event name="attend"/>
+    <event name="locked">
+      <arg name="locked" type="uint"/>
+    </event>
+  </interface>
+</protocol>
+

@@ -10,6 +10,7 @@
 #include "cli.h"
 #include "netd.h"
 #include "notify.h"
+#include "screen.h"
 #include "state.h"
 
 #define POLICY_PATH "/etc/tundra/flare"
@@ -152,10 +153,8 @@ static int run(void) {
 #ifdef FLARE_TEST
 	f.headless = getenv("FLARE_HEADLESS") != NULL;
 #endif
-	if (!f.headless) {
-		fprintf(stderr, "tundra-flare: nothing to draw with yet\n");
+	if (!f.headless && screen_open(&f.st, apply) < 0)
 		return 1;
-	}
 	netd_init(&f.netd, setting("FLARE_NETD", NETD_PATH));
 	f.notify = notify_open(&f.st, changed, NULL);
 	f.dirty = 1;
@@ -169,7 +168,10 @@ static int run(void) {
 		if (f.dirty) {
 			f.dirty = 0;
 			state_shown(&f.st, now);
-			show();
+			if (f.headless)
+				show();
+			else
+				screen_update();
 		}
 		int64_t due = queue_next_expiry(&f.st.queue);
 		int wait = due == NOTICE_NEVER ? -1 : (int)(due > now ? due - now : 0);
@@ -177,20 +179,28 @@ static int run(void) {
 			wait = sooner(wait, (int)(f.netd.retry_at - now));
 		if (f.notify)
 			wait = sooner(wait, notify_wait_ms(f.notify));
+		if (!f.headless && screen_prepare() < 0)
+			break;
 		struct pollfd pf[3] = {{f.netd.fd, POLLIN, 0},
 		                       {f.notify ? notify_fd(f.notify) : -1, POLLIN, 0},
-		                       {f.headless ? 0 : -1, POLLIN, 0}};
-		if (poll(pf, 3, wait) < 0 && errno != EINTR)
-			return 1;
+		                       {f.headless ? 0 : screen_fd(), POLLIN, 0}};
+		int r = poll(pf, 3, wait);
+		if (r < 0 && errno != EINTR)
+			break;
+		if (!f.headless &&
+		    screen_dispatch(r > 0 && (pf[2].revents & POLLIN)) < 0)
+			break;
 		if (pf[0].revents)
 			netd_read(&f.netd, now_ms(), on_line, NULL);
 		if (f.notify)
 			notify_process(f.notify);
-		if (pf[2].revents && read_commands() < 0)
+		if (f.headless && pf[2].revents && read_commands() < 0)
 			break;
 	}
 	netd_close(&f.netd);
 	notify_free(f.notify);
+	if (!f.headless)
+		screen_close();
 	return 0;
 }
 

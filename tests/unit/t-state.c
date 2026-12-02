@@ -121,5 +121,13 @@ int main(void) {
 	CHECK(st.nitems == 1 && reason(DBUS_EXPIRED), "and then goes");
 	state_alert_closed(&st, 9);
 	CHECK(!st.nitems, "networkd closes its alert");
+	d = (struct dbus_notice){"/usr/bin/x", ":1.2", "Pick", "", NULL, 0, 0,
+	                         -1,           -1,     acts2,  4};
+	unsigned k = state_dbus(&st, &d);
+	acts.n = 0;
+	CHECK(state_click(&st, k, 3, &acts) < 0 &&
+	          state_click(&st, k, 1, &acts) == 0 &&
+	          has(ACT_DBUS_ACTION, "yes") && !st.nitems,
+	      "a click on an option answers it, without Super + A");
 	return test_summary();
 }

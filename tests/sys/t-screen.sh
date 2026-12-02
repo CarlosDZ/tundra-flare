@@ -1,0 +1,110 @@
+#!/bin/sh
+B=$(pwd)
+BO=$BOREALIS_DEV
+if [ -z "$BO" ] || [ ! -x "$BO/build/test/tundra-borealis" ]; then
+	echo "# no test build of tundra-borealis; skipped"
+	exit 0
+fi
+fail=0
+pass=0
+check() {
+	desc=$1
+	shift
+	if "$@" >/dev/null 2>&1; then
+		pass=$((pass + 1))
+		echo "ok - $desc"
+	else
+		fail=$((fail + 1))
+		echo "not ok - $desc"
+	fi
+}
+waits() {
+	i=0
+	until "$@" >/dev/null 2>&1 || [ "$i" -gt 50 ]; do
+		i=$((i + 1))
+		sleep 0.1
+	done
+	"$@" >/dev/null 2>&1
+}
+
+WORK=$(mktemp -d /tmp/flare-screen.XXXXXX)
+export XDG_RUNTIME_DIR=$WORK HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config
+export WAYLAND_DISPLAY=wayland-0 WLR_BACKENDS=headless WLR_RENDERER=pixman
+export WLR_LIBINPUT_NO_DEVICES=1
+export FLARE_NETD=$WORK/network.socket FLARE_POLICY=$WORK/policy
+mkdir -p "$XDG_CONFIG_HOME/tundra"
+printf 'ui = /usr/share/fonts/TTF/DejaVuSansMono.ttf\n' >"$XDG_CONFIG_HOME/tundra/fonts"
+printf 'dbus {\n\tlife = 2\n}\n' >"$FLARE_POLICY"
+ASK=$BO/build/test/tools/ask
+
+python3 - "$FLARE_NETD" "$WORK/replies" <<'EOP' &
+import socket, sys
+path, log = sys.argv[1], sys.argv[2]
+s = socket.socket(socket.AF_UNIX)
+s.bind(path)
+s.listen(4)
+alert = ("ALERT 7 casa alert 111/8 stop by tundra-blueice-arp on enp8s0 ts 1.0 "
+         "reply force,disconnect info case D -- gateway impersonation\n")
+pending = True
+while True:
+    c, _ = s.accept()
+    f = c.makefile("rw")
+    for line in f:
+        line = line.strip()
+        if line == "SUBSCRIBE":
+            f.write("OK\n")
+        elif line == "ALERTS":
+            f.write((alert if pending else "") + "OK\n")
+        elif line.startswith("ALERT-REPLY "):
+            open(log, "a").write(line + "\n")
+            _, i, how = line.split()
+            pending = False
+            f.write("OK\nevent alert-closed %s %s\n" % (i, how))
+        f.flush()
+EOP
+fake=$!
+i=0
+while [ ! -S "$FLARE_NETD" ] && [ $i -lt 50 ]; do
+	i=$((i + 1))
+	sleep 0.1
+done
+
+flare() {
+	"$ASK" flare | grep -q "^flare $1"
+}
+typed() {
+	for k in "$@"; do
+		"$ASK" key "$k" down >/dev/null
+		"$ASK" key "$k" up >/dev/null
+	done
+}
+
+TUNDRA_BOREALIS_FLARE="$B/build/test/tundra-flare" \
+	"$BO/build/test/tundra-borealis" 2>"$WORK/borealis.log" &
+bo=$!
+
+check "borealis starts flare, which shows the pending alert" \
+	waits flare "client=1 bound=1 surfaces=1 keyboard=0"
+"$ASK" key 125 down >/dev/null
+typed 30
+"$ASK" key 125 up >/dev/null
+check "Super + A gives it the keyboard, the alert having options" \
+	waits flare "client=1 bound=1 surfaces=1 keyboard=1"
+typed 3
+check "2 answers disconnect to networkd" \
+	waits grep -qx "ALERT-REPLY 7 disconnect" "$WORK/replies"
+check "the alert goes, and the keyboard with it" \
+	waits flare "client=1 bound=1 surfaces=0 keyboard=0"
+check "a notice of D-Bus" busctl --user call org.freedesktop.Notifications \
+	/org/freedesktop/Notifications org.freedesktop.Notifications Notify \
+	-- "susssasa{sv}i" app 0 "" Hello there 0 0 -1
+check "shows" waits flare "client=1 bound=1 surfaces=1"
+check "and goes when its life ends" waits flare "client=1 bound=1 surfaces=0"
+
+kill $bo $fake 2>/dev/null
+wait $bo 2>/dev/null
+grep -v "listening on\|art:\|no fonts" "$WORK/borealis.log" | sed 's/^/# /' | head -10
+rm -rf "$WORK"
+printf '# %d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
+

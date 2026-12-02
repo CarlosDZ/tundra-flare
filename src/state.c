@@ -171,6 +171,18 @@ int state_answer(struct state *st, int n, struct acts *out) {
 	return 0;
 }
 
+int state_click(struct state *st, unsigned id, int n, struct acts *out) {
+	unsigned was = st->focus;
+	if (st->locked || !find(st, id))
+		return -1;
+	st->focus = id;
+	if (state_answer(st, n, out) < 0) {
+		st->focus = was;
+		return -1;
+	}
+	return 0;
+}
+
 void state_escape(struct state *st, struct acts *out) {
 	if (!st->focus)
 		return;

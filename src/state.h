@@ -72,6 +72,7 @@ unsigned state_dbus(struct state *st, const struct dbus_notice *d);
 int state_close(struct state *st, unsigned id, struct acts *out);
 void state_attend(struct state *st, struct acts *out);
 int state_answer(struct state *st, int n, struct acts *out);
+int state_click(struct state *st, unsigned id, int n, struct acts *out);
 void state_escape(struct state *st, struct acts *out);
 void state_lock(struct state *st, int locked, int64_t now, struct acts *out);
 void state_shown(struct state *st, int64_t now);
