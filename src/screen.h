@@ -8,6 +8,8 @@ int screen_fd(void);
 int screen_prepare(void);
 int screen_dispatch(int readable);
 void screen_update(void);
+int screen_wait_ms(void);
+void screen_tick(void);
 void screen_close(void);
 
 #endif

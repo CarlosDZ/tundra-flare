@@ -78,6 +78,7 @@ int state_alert(struct state *st, const struct alert_msg *m) {
 	it->src = m->id;
 	snprintf(it->title, sizeof(it->title), "%s on %s", m->by, m->on);
 	snprintf(it->body, sizeof(it->body), "%s", m->text);
+	it->level = m->level;
 	it->noptions = n.noptions;
 	for (int i = 0; i < it->noptions; i++) {
 		memcpy(it->key[i], m->option[i], sizeof(it->key[i]));

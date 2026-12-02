@@ -2,7 +2,9 @@ CC = gcc
 VERSION = $(shell grep '^version=' metapkg | cut -d= -f2)
 
 TUNDRA_STD  = -std=c11
-TUNDRA_DEFS = -D_GNU_SOURCE -DTUNDRA_FLARE_VERSION=\"$(VERSION)\"
+TUNDRA_DEFS = -D_GNU_SOURCE -DTUNDRA_FLARE_VERSION=\"$(VERSION)\" \
+              -DTUNDRA_FLARE_ART=\"$(PREFIX)/share/tundra/flare/art\" \
+              -DTUNDRA_BOREALIS_ART=\"$(PREFIX)/share/tundra/borealis/art\"
 TUNDRA_INC  = -Isrc
 
 PKG_CONFIG ?= pkg-config
@@ -18,28 +20,44 @@ TUNDRA_INC += $(foreach d,$(CONF_DEV) $(BLUEICE_DEV) $(DRAW_DEV),-I$(d)/include)
 TUNDRA_INC += -I$(PROTO) $(shell $(PKG_CONFIG) --cflags $(TUNDRA_WL_PKGS))
 TUNDRA_LIBS = $(DEV_BUILDS:%=-L%) $(DEV_BUILDS:%=-Wl,-rpath-link,%) \
               -ltundra-draw -ltundra-conf -ltundra-blueice \
-              $(shell $(PKG_CONFIG) --libs $(TUNDRA_WL_PKGS))
+              $(shell $(PKG_CONFIG) --libs $(TUNDRA_WL_PKGS)) -lm
 TEST_RPATH = $(DEV_BUILDS:%=-Wl,-rpath,%)
 empty :=
 TEST_ENV = $(if $(DEV_BUILDS),LD_LIBRARY_PATH=$(subst $(empty) ,:,$(strip $(DEV_BUILDS))))
 
 CFLAGS ?= -Wall -Wextra -O2
 
+TOA ?= toa
+ifneq ($(TOA_DEV),)
+TOA = $(TEST_ENV) $(abspath $(TOA_DEV))/build/toa
+endif
+
 TARGET = tundra-flare
 
 BUILD = build
 PROTO = $(BUILD)/protocols
 XDG_SHELL_XML = $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
+WL_PROTOCOLS = $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)
+SHAPE_XML = $(WL_PROTOCOLS)/staging/cursor-shape/cursor-shape-v1.xml
+TABLET_XML = $(WL_PROTOCOLS)/stable/tablet/tablet-v2.xml
 PROTO_NAMES = tundra-flare-v1 wlr-layer-shell-unstable-v1
-PROTO_HDRS = $(PROTO_NAMES:%=$(PROTO)/%-client-protocol.h)
-PROTO_SRCS = $(PROTO_NAMES:%=$(PROTO)/%-protocol.c) $(PROTO)/xdg-shell-protocol.c
+PROTO_HDRS = $(PROTO_NAMES:%=$(PROTO)/%-client-protocol.h) \
+             $(PROTO)/cursor-shape-v1-client-protocol.h
+PROTO_SRCS = $(PROTO_NAMES:%=$(PROTO)/%-protocol.c) $(PROTO)/xdg-shell-protocol.c \
+             $(PROTO)/cursor-shape-v1-protocol.c $(PROTO)/tablet-v2-protocol.c
 PROTO_OBJS = $(PROTO_SRCS:.c=.o)
 SRCS = $(wildcard src/*.c)
 HDRS = $(wildcard src/*.h)
 OBJS = $(SRCS:src/%.c=$(BUILD)/%.o)
 DEPS = $(OBJS:.o=.d)
 
-all: $(TARGET)
+ART = $(patsubst data/art/%.toas,$(BUILD)/art/%.toa,$(wildcard data/art/*.toas))
+
+all: $(TARGET) $(ART)
+
+$(BUILD)/art/%.toa: data/art/%.toas
+	@mkdir -p $(dir $@)
+	$(TOA) build $< -o $@
 
 $(TARGET): $(OBJS) $(PROTO_OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(TUNDRA_LIBS)
@@ -49,6 +67,18 @@ $(PROTO)/%-client-protocol.h: protocols/%.xml
 	$(WAYLAND_SCANNER) client-header $< $@
 
 $(PROTO)/%-protocol.c: protocols/%.xml
+	@mkdir -p $(dir $@)
+	$(WAYLAND_SCANNER) private-code $< $@
+
+$(PROTO)/cursor-shape-v1-client-protocol.h: $(SHAPE_XML)
+	@mkdir -p $(dir $@)
+	$(WAYLAND_SCANNER) client-header $< $@
+
+$(PROTO)/cursor-shape-v1-protocol.c: $(SHAPE_XML)
+	@mkdir -p $(dir $@)
+	$(WAYLAND_SCANNER) private-code $< $@
+
+$(PROTO)/tablet-v2-protocol.c: $(TABLET_XML)
 	@mkdir -p $(dir $@)
 	$(WAYLAND_SCANNER) private-code $< $@
 
@@ -75,14 +105,22 @@ TEST_BUILD = $(BUILD)/test
 UNIT_FLAGS = -g -fsanitize=address,undefined -fno-omit-frame-pointer
 UNIT_TESTS = $(patsubst tests/unit/%.c,$(TEST_BUILD)/unit/%,$(wildcard tests/unit/*.c))
 
+TEST_ART = $(TEST_BUILD)/art/font.toa
+
+$(TEST_ART): tests/data/font.toas
+	@mkdir -p $(dir $@)
+	$(TOA) build $< -o $@
+
 $(TEST_BUILD)/unit/%: tests/unit/%.c $(wildcard tests/unit/*.h) $(SRCS) $(HDRS) \
-		$(PROTO_HDRS)
+		$(PROTO_HDRS) $(ART) $(TEST_ART)
 	@mkdir -p $(dir $@)
 	$(CC) $(TUNDRA_STD) $(CFLAGS) $(UNIT_FLAGS) $(TUNDRA_INC) -Itests/unit \
-		$(TUNDRA_DEFS) -o $@ $< $(TUNDRA_LIBS) $(TEST_RPATH)
+		$(TUNDRA_DEFS) -DFLARE_TEST -o $@ $< $(TUNDRA_LIBS) $(TEST_RPATH)
 
 check-unit: $(UNIT_TESTS)
-	@rc=0; for t in $(UNIT_TESTS); do echo "# $$t"; $(TEST_ENV) $$t || rc=1; done; \
+	@rc=0; for t in $(UNIT_TESTS); do echo "# $$t"; $(TEST_ENV) \
+		TUNDRA_FLARE_ART=$(BUILD)/art TUNDRA_BOREALIS_ART=$(TEST_BUILD)/art \
+		$$t || rc=1; done; \
 		exit $$rc
 
 BOREALIS_DEV ?= $(wildcard ../tundra-borealis)
@@ -106,8 +144,11 @@ DESTDIR ?=
 
 SYSCONFDIR ?= /etc
 
-install: $(TARGET)
+install: $(TARGET) $(ART)
 	install -Dm755 $(TARGET) $(DESTDIR)$(PREFIX)/bin/$(TARGET)
+	for f in $(ART); do \
+		install -Dm644 $$f $(DESTDIR)$(PREFIX)/share/tundra/flare/art/$${f#$(BUILD)/art/} || exit 1; \
+	done
 	[ -e $(DESTDIR)$(SYSCONFDIR)/tundra/flare ] || \
 		install -Dm644 data/flare $(DESTDIR)$(SYSCONFDIR)/tundra/flare
 	install -Dm644 LICENSE $(DESTDIR)$(PREFIX)/share/licenses/$(TARGET)/LICENSE
@@ -115,4 +156,5 @@ install: $(TARGET)
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/$(TARGET)
 	rm -f $(DESTDIR)$(PREFIX)/share/licenses/$(TARGET)/LICENSE
+	rm -f $(DESTDIR)$(PREFIX)/share/tundra/flare/art/answers.toa
 

@@ -34,7 +34,8 @@ export WLR_LIBINPUT_NO_DEVICES=1
 export FLARE_NETD=$WORK/network.socket FLARE_POLICY=$WORK/policy
 mkdir -p "$XDG_CONFIG_HOME/tundra"
 printf 'ui = /usr/share/fonts/TTF/DejaVuSansMono.ttf\n' >"$XDG_CONFIG_HOME/tundra/fonts"
-printf 'dbus {\n\tlife = 2\n}\n' >"$FLARE_POLICY"
+printf 'dbus {\n\tlife = 2\n}\n\nnetworkd {\n\tcolors = warn alert\n\tlife = attended\n\toptions = yes\n}\n' >"$FLARE_POLICY"
+export TUNDRA_FLARE_ART=$B/build/art TUNDRA_BOREALIS_ART=$B/build/test/art
 ASK=$BO/build/test/tools/ask
 
 python3 - "$FLARE_NETD" "$WORK/replies" <<'EOP' &
@@ -85,20 +86,47 @@ bo=$!
 
 check "borealis starts flare, which shows the pending alert" \
 	waits flare "client=1 bound=1 surfaces=1 keyboard=0"
+card() {
+	"$ASK" cards | awk -v f="$1" '$1 == "card" && $2 == 0 { print $f }'
+}
+cards() {
+	"$ASK" cards | grep -c "^card "
+}
+in_place() {
+	[ "$(card 3)" = 952 ] && [ "$(card 4)" = 38 ]
+}
+check "borealis rings it, 8 px under the header and from the side" \
+	waits in_place
+check "20 lines wide" [ "$(card 5)" = 320 ]
+check "dim without the keyboard" [ "$(card 7)" = 55 ]
+d1=$(card 8)
+sleep 0.6
+check "and, being red, its border blinks" [ "$(card 8)" != "$d1" ]
 "$ASK" key 125 down >/dev/null
 typed 30
 "$ASK" key 125 up >/dev/null
 check "Super + A gives it the keyboard, the alert having options" \
 	waits flare "client=1 bound=1 surfaces=1 keyboard=1"
+shines() {
+	[ "$(card 7)" = 125 ] && [ "$(card 8)" = 0 ]
+}
+check "its border shines and stops blinking" waits shines
 typed 3
 check "2 answers disconnect to networkd" \
 	waits grep -qx "ALERT-REPLY 7 disconnect" "$WORK/replies"
 check "the alert goes, and the keyboard with it" \
 	waits flare "client=1 bound=1 surfaces=0 keyboard=0"
+check "and its ring with it" [ "$(cards)" = 0 ]
 check "a notice of D-Bus" busctl --user call org.freedesktop.Notifications \
 	/org/freedesktop/Notifications org.freedesktop.Notifications Notify \
 	-- "susssasa{sv}i" app 0 "" Hello there 0 0 -1
 check "shows" waits flare "client=1 bound=1 surfaces=1"
+sliding() {
+	x=$(card 3)
+	[ -n "$x" ] && [ "$x" -gt 952 ]
+}
+check "sliding in from the right" waits sliding
+check "to its place" waits in_place
 check "and goes when its life ends" waits flare "client=1 bound=1 surfaces=0"
 
 kill $bo $fake 2>/dev/null

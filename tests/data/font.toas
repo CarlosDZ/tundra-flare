@@ -1,0 +1,223 @@
+# The letters of the header (DR-296): the pixel font of icegate, its digits
+# five by seven like the icons, in cells of six. Only the shapes count: the
+# header paints each text in its own color.
+
+size = 6 7
+
+palette {
+	. = clear
+	t = text ccd2d6
+}
+
+base {
+}
+
+anim {
+	name = 0
+}
+
+frame {
+	ms = 1000
+	row = .ttt..
+	row = t...t.
+	row = t..tt.
+	row = t.t.t.
+	row = tt..t.
+	row = t...t.
+	row = .ttt..
+}
+
+anim {
+	name = 1
+}
+
+frame {
+	ms = 1000
+	row = ..t...
+	row = .tt...
+	row = ..t...
+	row = ..t...
+	row = ..t...
+	row = ..t...
+	row = .ttt..
+}
+
+anim {
+	name = 2
+}
+
+frame {
+	ms = 1000
+	row = .ttt..
+	row = t...t.
+	row = ....t.
+	row = ...t..
+	row = ..t...
+	row = .t....
+	row = ttttt.
+}
+
+anim {
+	name = 3
+}
+
+frame {
+	ms = 1000
+	row = ttttt.
+	row = ...t..
+	row = ..t...
+	row = ...t..
+	row = ....t.
+	row = t...t.
+	row = .ttt..
+}
+
+anim {
+	name = 4
+}
+
+frame {
+	ms = 1000
+	row = ...t..
+	row = ..tt..
+	row = .t.t..
+	row = t..t..
+	row = ttttt.
+	row = ...t..
+	row = ...t..
+}
+
+anim {
+	name = 5
+}
+
+frame {
+	ms = 1000
+	row = ttttt.
+	row = t.....
+	row = tttt..
+	row = ....t.
+	row = ....t.
+	row = t...t.
+	row = .ttt..
+}
+
+anim {
+	name = 6
+}
+
+frame {
+	ms = 1000
+	row = ..tt..
+	row = .t....
+	row = t.....
+	row = tttt..
+	row = t...t.
+	row = t...t.
+	row = .ttt..
+}
+
+anim {
+	name = 7
+}
+
+frame {
+	ms = 1000
+	row = ttttt.
+	row = ....t.
+	row = ...t..
+	row = ..t...
+	row = .t....
+	row = .t....
+	row = .t....
+}
+
+anim {
+	name = 8
+}
+
+frame {
+	ms = 1000
+	row = .ttt..
+	row = t...t.
+	row = t...t.
+	row = .ttt..
+	row = t...t.
+	row = t...t.
+	row = .ttt..
+}
+
+anim {
+	name = 9
+}
+
+frame {
+	ms = 1000
+	row = .ttt..
+	row = t...t.
+	row = t...t.
+	row = .tttt.
+	row = ....t.
+	row = ...t..
+	row = .tt...
+}
+
+anim {
+	name = -
+}
+
+frame {
+	ms = 1000
+	row = ......
+	row = ......
+	row = ......
+	row = .ttt..
+	row = ......
+	row = ......
+	row = ......
+}
+
+anim {
+	name = colon
+}
+
+frame {
+	ms = 1000
+	row = ......
+	row = ......
+	row = ..t...
+	row = ......
+	row = ..t...
+	row = ......
+	row = ......
+}
+
+anim {
+	name = P
+}
+
+frame {
+	ms = 1000
+	row = tttt..
+	row = t...t.
+	row = t...t.
+	row = tttt..
+	row = t.....
+	row = t.....
+	row = t.....
+}
+
+anim {
+	name = percent
+}
+
+frame {
+	ms = 1000
+	row = tt....
+	row = tt..t.
+	row = ...t..
+	row = ..t...
+	row = .t....
+	row = t..tt.
+	row = ...tt.
+}

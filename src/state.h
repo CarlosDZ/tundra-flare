@@ -21,7 +21,7 @@ struct item {
 	char title[ITEM_TITLE], body[ITEM_BODY];
 	char key[ALERT_OPTIONS][ALERT_TOKEN + 1];
 	char label[ALERT_OPTIONS][ALERT_TOKEN + 1];
-	int noptions;
+	int noptions, level;
 };
 
 enum act_kind {

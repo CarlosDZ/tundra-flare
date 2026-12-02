@@ -1,0 +1,43 @@
+# The answers of the notices of flare (DR-300): a drawing for each answer
+# the daemons may offer, named as it. These are for development: the word.
+
+size = 59 7
+
+palette {
+	. = clear
+	t = text ccd2d6
+	w = warn d2a408
+}
+
+base {
+}
+
+anim {
+	name = force
+}
+
+frame {
+	ms = 1000
+	row = ..ww.......................................................
+	row = .w.........................................................
+	row = wwww...www..w.ww...www...www...............................
+	row = .w....w...w.ww....w.....w...w..............................
+	row = .w....w...w.w.....w.....wwwww..............................
+	row = .w....w...w.w.....w.....w..................................
+	row = .w.....www..w......www...www...............................
+}
+
+anim {
+	name = disconnect
+}
+
+frame {
+	ms = 1000
+	row = ....t...t..............................................t...
+	row = ....t..................................................t...
+	row = .tttt..tt....tttt..ttt...ttt..tttt..tttt...ttt...ttt..tttt.
+	row = t...t...t...t.....t.....t...t.t...t.t...t.t...t.t......t...
+	row = t...t...t....ttt..t.....t...t.t...t.t...t.ttttt.t......t...
+	row = t...t...t.......t.t.....t...t.t...t.t...t.t.....t......t..t
+	row = .tttt..ttt..tttt...ttt...ttt..t...t.t...t..ttt...ttt....tt.
+}

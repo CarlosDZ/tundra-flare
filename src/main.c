@@ -195,6 +195,8 @@ static int run(void) {
 			wait = sooner(wait, (int)(f.netd.retry_at - now));
 		if (f.notify)
 			wait = sooner(wait, notify_wait_ms(f.notify));
+		if (!f.headless)
+			wait = sooner(wait, screen_wait_ms());
 		if (!f.headless && screen_prepare() < 0)
 			break;
 		struct pollfd pf[3] = {{f.netd.fd, POLLIN, 0},
@@ -212,6 +214,8 @@ static int run(void) {
 			notify_process(f.notify);
 		if (f.headless && pf[2].revents && read_commands() < 0)
 			break;
+		if (!f.headless && r == 0)
+			screen_tick();
 	}
 	netd_close(&f.netd);
 	notify_free(f.notify);
