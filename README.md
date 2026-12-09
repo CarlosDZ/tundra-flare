@@ -29,6 +29,8 @@ their level of 1 to 10 spreads over the weights of their origin and picks a
 color of its list: with `warn alert`, `warn` up to 5. A notice of D-Bus with
 urgency critical is urgent, with the weight `critical`; programs of Tundra ask
 for a weight with the hint `x-tundra-weight` and a color with `x-tundra-color`.
+A critical one may ask for less than `critical`, never for more: it stays
+urgent, after the alerts of the daemons.
 
 ## Look
 

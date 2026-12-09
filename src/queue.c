@@ -24,10 +24,14 @@ int notice_dbus(const struct rule *r, int critical, int weight,
 	if (!r->pass)
 		return -1;
 	n->urgent = critical;
-	n->weight = critical                               ? r->critical
-	            : weight < 0                           ? r->wmin
-	            : weight < r->wmin || weight > r->wmax ? r->wmax
-	                                                   : weight;
+	if (critical)
+		n->weight = weight < 0 || weight > r->critical ? r->critical
+		            : weight < r->wmin                 ? r->wmin
+		                                               : weight;
+	else
+		n->weight = weight < 0                             ? r->wmin
+		            : weight < r->wmin || weight > r->wmax ? r->wmax
+		                                                   : weight;
 	n->noptions = r->options ? noptions : 0;
 	n->locked = r->locked;
 	int64_t most = r->life == POLICY_ATTENDED ? NOTICE_NEVER : r->life * 1000LL;

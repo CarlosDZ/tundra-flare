@@ -40,16 +40,28 @@ int main(void) {
 	      "policy, and it waits for the lock");
 	notice_dbus(&p.dbus, 1, -1, NULL, -1, 0, &n);
 	CHECK(n.urgent && n.weight == 90, "a critical one, with its weight");
+	notice_dbus(&p.dbus, 1, 0, NULL, -1, 0, &n);
+	CHECK(n.urgent && n.weight == 0, "a critical one may ask for less");
+	notice_dbus(&p.dbus, 1, 95, NULL, -1, 0, &n);
+	CHECK(n.weight == 90, "but never for more than its weight");
+	notice_dbus(&p.dbus, 1, POLICY_WEIGHT_MAX + 1, NULL, -1, 0, &n);
+	CHECK(n.weight == 90, "nor out of range");
 
 	queue_init(&q);
 	unsigned a = add_dbus(0, -1, -1, 0), b = add_alert(2, 1),
 	         c = add_dbus(0, -1, -1, 2), d = add_alert(8, 0),
-	         e = add_dbus(1, 0, 0, 0);
+	         e = add_dbus(1, -1, 0, 0);
 	unsigned ids[QUEUE_MAX];
 	int k = queue_order(&q, 0, ids);
 	CHECK(k == 5 && ids[0] == d && ids[1] == e && ids[2] == b && ids[3] == a &&
 	          ids[4] == c,
 	      "the urgent first by weight, then the rest by arrival");
+	unsigned f = add_dbus(1, 0, 0, 0);
+	k = queue_order(&q, 0, ids);
+	CHECK(k == 6 && ids[2] == b && ids[3] == f && ids[4] == a,
+	      "a critical one that asks for the least: after the alerts, before "
+	      "the rest");
+	queue_remove(&q, f);
 	k = queue_order(&q, 1, ids);
 	CHECK(k == 2 && ids[0] == d && ids[1] == b,
 	      "with the lock, only those that show");
