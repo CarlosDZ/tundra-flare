@@ -115,7 +115,7 @@ check "another user does not even reach the socket" \
 
 run
 check "sudo -A asks flare to confirm as root, for who ran sudo" \
-	waits shows "^ask [0-9]* root icelink 1/3 root||id -u|field$"
+	waits shows "^ask [0-9]* root icelink 1/3 root||id -u|field 0$"
 echo attend >&3
 echo "type tundra" >&3
 echo enter >&3
@@ -128,7 +128,7 @@ echo attend >&3
 echo "type wrong" >&3
 echo enter >&3
 check "a wrong one is the second attempt" \
-	waits shows "^ask [0-9]* root icelink 2/3 root||id -u|field$"
+	waits shows "^ask [0-9]* root icelink 2/3 root||id -u|field 0$"
 echo attend >&3
 echo escape >&3
 check "and Esc makes sudo fail as a no" waits is "$WORK/rc" 1

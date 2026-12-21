@@ -38,6 +38,8 @@ struct card_view {
 	const char *color;
 	double life;
 	int focused, locked;
+	const struct field *field;
+	int shown;
 };
 
 int look_load(struct look *l, int line);

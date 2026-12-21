@@ -3,10 +3,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <tundra/safetext.h>
 
 #include "chain.h"
 
 #define ELLIPSIS "\xe2\x80\xa6"
+#define CHAIN_USE TSAFETEXT_COMMAND
 #define ARGS_MAX 256
 #define STAT_FIELDS 20
 
@@ -85,6 +87,12 @@ static int plain(const char *a) {
 static void quoted(struct out *o, const char *a) {
 	if (plain(a)) {
 		put(o, a, strlen(a));
+		return;
+	}
+	if (strchr(a, '\'') && !strpbrk(a, "\"$`\\!")) {
+		put(o, "\"", 1);
+		put(o, a, strlen(a));
+		put(o, "\"", 1);
 		return;
 	}
 	put(o, "'", 1);
@@ -330,11 +338,44 @@ static int is_sudo(const struct chain *c, const struct link *l) {
 
 static void clip(char *out, size_t size, const char *s) {
 	struct out o = {out, size, 0, 0};
+	size_t n = strlen(s);
+	while (n && s[n - 1] == ' ')
+		n--;
 	out[0] = '\0';
-	put(&o, s, strlen(s));
+	put(&o, s, n);
 }
 
+static unsigned safe(char *text, size_t size) {
+	char raw[ASK_TEXT];
+	unsigned marks = 0;
+	size_t room = size - (sizeof(ELLIPSIS) - 1);
+	snprintf(raw, sizeof(raw), "%s", text);
+	ssize_t n = tsafetext_form(CHAIN_USE, raw, strlen(raw), text, room, &marks);
+	if (n < 0)
+		text[0] = '\0';
+	else if ((size_t)n >= room)
+		strcat(text, ELLIPSIS);
+	return marks;
+}
+
+static void safe_all(struct ask *a) {
+	a->marks = safe(a->what, sizeof(a->what)) |
+	           safe(a->detail, sizeof(a->detail)) |
+	           safe(a->who, sizeof(a->who)) | safe(a->order, sizeof(a->order));
+}
+
+static int ask_of(const struct chain *c, const struct wire_ask *w,
+                  struct ask *a);
+
 int chain_ask(const struct chain *c, const struct wire_ask *w, struct ask *a) {
+	if (ask_of(c, w, a) < 0)
+		return -1;
+	safe_all(a);
+	return 0;
+}
+
+static int ask_of(const struct chain *c, const struct wire_ask *w,
+                  struct ask *a) {
 	memset(a, 0, sizeof(*a));
 	if (c->n < 1)
 		return -1;

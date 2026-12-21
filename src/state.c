@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <string.h>
+#include <tundra/safetext.h>
 
 #include "state.h"
 
@@ -31,6 +32,7 @@ static void drop(struct state *st, unsigned id) {
 	struct item *it = find(st, id);
 	if (st->field.owner == id)
 		field_wipe(&st->field);
+	st->reveal = 0;
 	queue_remove(&st->queue, id);
 	if (it)
 		*it = st->item[--st->nitems];
@@ -41,6 +43,8 @@ static void drop(struct state *st, unsigned id) {
 static void settle(struct state *st) {
 	if (st->field.owner && st->field.owner != st->focus)
 		field_wipe(&st->field);
+	if (st->field.owner != st->focus || !st->focus)
+		st->reveal = 0;
 }
 
 static void push(struct acts *out, enum act_kind k, const struct item *it,
@@ -157,47 +161,88 @@ static int attempt(struct state *st, const struct ask *a) {
 	return ++t->count;
 }
 
+static void set(char *out, size_t size, const char *s) {
+	size_t n = strlen(s), room = size - sizeof(STATE_ELLIPSIS);
+	if (n < size) {
+		memcpy(out, s, n + 1);
+		return;
+	}
+	while (room && ((unsigned char)s[room] & 0xC0) == 0x80)
+		room--;
+	memcpy(out, s, room);
+	memcpy(out + room, STATE_ELLIPSIS, sizeof(STATE_ELLIPSIS));
+}
+
+static int marked(unsigned marks, char *out, size_t size) {
+	size_t len = 0;
+	out[0] = '\0';
+	for (unsigned m = 1; m && len < size; m <<= 1) {
+		const char *name = (marks & m) ? tsafetext_mark_name(m) : NULL;
+		if (!name)
+			continue;
+		int k = snprintf(out + len, size - len, "%s%s", len ? ", " : "", name);
+		if (k < 0)
+			return -1;
+		len += (size_t)k;
+	}
+	return len < size ? (int)len : -1;
+}
+
 static void ask_texts(struct item *it) {
 	const struct ask *a = &it->ask;
-	char tries[48] = "";
+	char t[STATE_ASK_TEXT], first[96] = "", marks[80];
+	if (a->marks && marked(a->marks, marks, sizeof(marks)) > 0)
+		snprintf(first, sizeof(first), "marked: %s\n", marks);
 	if (a->attempts)
-		snprintf(tries, sizeof(tries), " \xc2\xb7 attempt %d of %d", a->attempt,
+		snprintf(first + strlen(first), sizeof(first) - strlen(first),
+		         "attempt %d of %d\n", a->attempt,
 		         a->attempt > a->attempts ? a->attempt : a->attempts);
 	switch (a->kind) {
 	case ASK_ROOT:
-		snprintf(it->title, sizeof(it->title), "confirm as %.64s", a->what);
+		snprintf(t, sizeof(t), "confirm as %s", a->what);
 		break;
 	case ASK_KEY:
-		snprintf(it->title, sizeof(it->title), "the passphrase of key %.120s",
-		         a->what);
+		snprintf(t, sizeof(t), "the passphrase of key %s", a->what);
 		break;
 	case ASK_PASSWORD:
-		snprintf(it->title, sizeof(it->title), "the password of %.120s",
-		         a->what);
+		snprintf(t, sizeof(t), "the password of %s", a->what);
 		break;
 	case ASK_PIN:
-		snprintf(it->title, sizeof(it->title), "the PIN of %.24s key %.100s",
-		         a->detail, a->what);
+		snprintf(t, sizeof(t), "the PIN of %s key %s", a->detail, a->what);
 		break;
 	case ASK_HOST:
-		snprintf(it->title, sizeof(it->title), "a new server: %.120s", a->what);
+		snprintf(t, sizeof(t), "a new server: %s", a->what);
 		break;
 	case ASK_DECLARED:
-		snprintf(it->title, sizeof(it->title), "declared by %.64s", a->who);
+		snprintf(t, sizeof(t), "declared by %s", a->who);
 		break;
 	}
-	if (a->kind == ASK_HOST)
-		snprintf(it->body, sizeof(it->body), "%.140s \xc2\xb7 %.64s: %.280s",
+	set(it->title, sizeof(it->title), t);
+	if (a->kind == ASK_HOST) {
+		int type = (int)strcspn(a->detail, " ");
+		const char *print = a->detail[type] ? a->detail + type + 1 : "";
+		snprintf(t, sizeof(t), "%s%s %.*s\n%s: %s", first, print, type,
 		         a->detail, a->who, a->order);
-	else if (a->kind == ASK_DECLARED)
-		snprintf(it->body, sizeof(it->body), "%.300s \xc2\xb7 %.200s", a->what,
-		         a->order);
+	} else if (a->kind == ASK_DECLARED)
+		snprintf(t, sizeof(t), "%s%s\n%s", first, a->what, a->order);
 	else
-		snprintf(it->body, sizeof(it->body), "%.64s: %.380s%s", a->who,
-		         a->order, tries);
+		snprintf(t, sizeof(t), "%s%s: %s", first, a->who, a->order);
+	set(it->body, sizeof(it->body), t);
 }
 
-unsigned state_ask(struct state *st, unsigned client, const struct ask *a) {
+void state_window(struct state *st, int pid) { st->window = pid > 0 ? pid : 0; }
+
+static int takes(const struct state *st, const struct ask *a) {
+	if (st->locked || st->focus || !st->window || a->answer == ANSWER_NONE)
+		return 0;
+	for (int i = 0; i < a->npids; i++)
+		if (a->pids[i] == st->window)
+			return 1;
+	return 0;
+}
+
+unsigned state_ask(struct state *st, unsigned client, const struct ask *a,
+                   struct acts *out) {
 	struct notice n;
 	memset(&n, 0, sizeof(n));
 	n.top = 1;
@@ -208,7 +253,8 @@ unsigned state_ask(struct state *st, unsigned client, const struct ask *a) {
 	                                         : 0;
 	n.life_ms = NOTICE_NEVER;
 	n.expires = NOTICE_NEVER;
-	snprintf(n.color, sizeof(n.color), "%s", STATE_ASK_COLOR);
+	snprintf(n.color, sizeof(n.color), "%s",
+	         a->marks ? STATE_ASK_MARKED : STATE_ASK_COLOR);
 	struct item *it = add(st, &n);
 	if (!it)
 		return 0;
@@ -224,6 +270,11 @@ unsigned state_ask(struct state *st, unsigned client, const struct ask *a) {
 		memcpy(it->label, it->key, sizeof(it->label));
 	}
 	ask_texts(it);
+	if (takes(st, a)) {
+		st->focus = it->id;
+		settle(st);
+		push(out, ACT_FOCUS, NULL, 0, NULL);
+	}
 	return it->id;
 }
 
@@ -275,6 +326,22 @@ int state_enter(struct state *st, struct acts *out) {
 	push(out, ACT_UNFOCUS, NULL, 0, NULL);
 	drop(st, it->id);
 	return 0;
+}
+
+int state_reveal(struct state *st, int on) {
+	struct item *it = typed_into(st);
+	int was = st->reveal;
+	st->reveal = on && it;
+	return st->reveal != was;
+}
+
+const struct field *state_field(const struct state *st, unsigned id,
+                                int *shown) {
+	*shown = 0;
+	if (!id || st->field.owner != id)
+		return NULL;
+	*shown = st->reveal && st->focus == id && !st->locked;
+	return &st->field;
 }
 
 int state_close(struct state *st, unsigned id, struct acts *out) {

@@ -50,15 +50,27 @@ above `tundra-askpass`, not by what the program says:
 | ssh | The passphrase of the key it names, the password of an account, the PIN of a security key, or a new server with its fingerprint and the options yes and no; its command, and the program that ran ssh |
 | Any other | What it says it asks, declared by that program |
 
+What the card shows of a program, its name, its order and what it says it
+asks, goes through tundra-libsafetext: a control character comes as `\x1B`, an
+invisible one as `\u{200B}`. When something there looks like what it is not,
+such as letters of two scripts, the card is drawn in `warn` and says so on its
+first line: `marked: mixed`.
+
 The card of sudo, and of a key or an account of ssh, says which attempt it is:
-`attempt 2 of 3`. With `SSH_ASKPASS_PROMPT=confirm` it has the options yes and
-no; with `none`, it only informs. It hides over the lock. Super + A takes the
-keyboard to it, and then:
+`attempt 2 of 3`; that of a new server, its fingerprint whole. With
+`SSH_ASKPASS_PROMPT=confirm` it has the options yes and no; with `none`, it
+only informs. It hides over the lock.
+
+When it comes out, the card takes the keyboard if the window with the focus,
+told by borealis, is in that chain of processes: the shell or the frost where
+sudo or git was run. Otherwise it waits for Super + A, like a notice with
+options. Its field has a dot for each character typed, and then:
 
 | Key | Does |
 |-----|------|
 | Enter | Gives what was typed |
 | Backspace | Takes back the last character |
+| Ctrl + R | Shows what was typed while it is held |
 | Esc | Cancels: sudo or ssh fail as with a no |
 
 What is typed is kept in one buffer of flare and one of `tundra-askpass`, and

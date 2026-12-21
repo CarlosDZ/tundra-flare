@@ -33,6 +33,8 @@ export WAYLAND_DISPLAY=wayland-0 WLR_BACKENDS=headless WLR_RENDERER=pixman
 export WLR_LIBINPUT_NO_DEVICES=1
 export FLARE_NETD=$WORK/network.socket FLARE_POLICY=$WORK/policy
 export FLARE_ASKPASS=$WORK/tundra-flare.socket
+FLARE_ASKPASS_EXE=$(readlink -f "$B/build/test/tundra-askpass")
+export FLARE_ASKPASS_EXE
 mkdir -p "$XDG_CONFIG_HOME/tundra"
 printf 'ui = /usr/share/fonts/TTF/DejaVuSansMono.ttf\n' >"$XDG_CONFIG_HOME/tundra/fonts"
 printf 'dbus {\n\tlife = 2\n}\n\nnetworkd {\n\tcolors = warn alert\n\tlife = attended\n\toptions = yes\n}\n' >"$FLARE_POLICY"
@@ -132,6 +134,50 @@ sliding() {
 check "sliding in from the right" waits sliding
 check "to its place" waits in_place
 check "and goes when its life ends" waits flare "client=1 bound=1 surfaces=0"
+
+mkfifo "$WORK/gate"
+sh -c "(read go <'$WORK/gate'; exec '$FLARE_ASKPASS_EXE' 'the key of my store' \
+	>'$WORK/got') & exec '$BO/build/test/tools/client' window term" \
+	>/dev/null 2>&1 &
+term=$!
+waits sh -c "'$ASK' windows | grep -q ' term '"
+sleep 0.2
+echo go >"$WORK/gate"
+check "the card of a window that runs tundra-askpass takes the keyboard" \
+	waits flare "client=1 bound=1 surfaces=1 keyboard=1"
+typed 30 48 46 28
+got() {
+	[ "$(cat "$WORK/got")" = abc ]
+}
+check "what is typed reaches it" waits got
+check "and the keyboard goes back" \
+	waits flare "client=1 bound=1 surfaces=0 keyboard=0"
+mkfifo "$WORK/gate2"
+sh -c "(read go <'$WORK/gate2'; exec '$FLARE_ASKPASS_EXE' 'the key of my store' \
+	>/dev/null) & exec '$BO/build/test/tools/client' window other" \
+	>/dev/null 2>&1 &
+other=$!
+waits sh -c "'$ASK' windows | grep -q ' other '"
+"$ASK" key 125 down >/dev/null
+typed 3 2
+"$ASK" key 125 up >/dev/null
+on21() {
+	[ "$("$ASK" focus | awk '$1 == "focus" { print $4 }')" = 21 ]
+}
+waits on21
+sleep 0.2
+echo go >"$WORK/gate2"
+check "on another canvas, it shows without the keyboard" \
+	waits flare "client=1 bound=1 surfaces=1 keyboard=0"
+sleep 0.3
+check "and stays so" flare "client=1 bound=1 surfaces=1 keyboard=0"
+"$ASK" key 125 down >/dev/null
+typed 30
+"$ASK" key 125 up >/dev/null
+check "until Super + A" waits flare "client=1 bound=1 surfaces=1 keyboard=1"
+typed 1
+check "where Esc cancels it" waits flare "client=1 bound=1 surfaces=0 keyboard=0"
+kill $term $other 2>/dev/null
 
 WAYLAND_DISPLAY=wayland-0 "$B/build/test/tundra-flare" 2>"$WORK/hand" </dev/null
 check "flare run on WAYLAND_DISPLAY is refused" test "$?" = 1

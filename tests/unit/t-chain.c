@@ -73,8 +73,8 @@ static void parsing(void) {
 	                     &l) < 0,
 	      "a broken stat is refused");
 	char out[64];
-	CHECK(JOIN("ls\0-l\0my file\0it's", 0, out) == 4 &&
-	          !strcmp(out, "ls -l 'my file' 'it'\\''s'"),
+	CHECK(JOIN("ls\0-l\0my file\0it's\0$it's", 0, out) == 5 &&
+	          !strcmp(out, "ls -l 'my file' \"it's\" '$it'\\''s'"),
 	      "arguments joined as they would be typed");
 	CHECK(JOIN("echo\0\0", 0, out) == 2 && !strcmp(out, "echo ''"),
 	      "an empty argument shows");
@@ -195,7 +195,7 @@ static void cards(void) {
 	LINK("hermit", ME, ME, "hermit");
 	CHECK(ask("", "[sudo] password for u: ") == 0 && a.kind == ASK_DECLARED &&
 	          !strcmp(a.who, "sudo") &&
-	          !strcmp(a.what, "[sudo] password for u: "),
+	          !strcmp(a.what, "[sudo] password for u:"),
 	      "a sudo that is no setuid program only declares");
 
 	start(1);
@@ -208,7 +208,7 @@ static void cards(void) {
 	          a.kind == ASK_KEY && !strcmp(a.who, "git") &&
 	          !strcmp(a.what, "/home/u/.ssh/id_ed25519") &&
 	          !strcmp(a.order, "ssh -o SendEnv=GIT_PROTOCOL git@localhost "
-	                           "'git-receive-pack '\\''/srv/r.git'\\'''") &&
+	                           "\"git-receive-pack '/srv/r.git'\"") &&
 	          a.attempts == 3,
 	      "ssh asks the key it names, for git");
 	CHECK(ask("", host_new) == 0 && a.kind == ASK_HOST &&
@@ -240,6 +240,25 @@ static void cards(void) {
 	CHECK(ask("", "the key of my store") == 0 && a.kind == ASK_DECLARED &&
 	          !strcmp(a.who, "vault") && a.asker == 4000,
 	      "and a program that is not tundra-askpass, by itself");
+
+	start(1);
+	LINK("sudo", ME, 0, "sudo\0printf\0a\x1b[2Jb");
+	LINK("icelink", ME, ME, "icelink");
+	CHECK(ask("", "x") == 0 && !strcmp(a.order, "printf 'a\\x1B[2Jb'") &&
+	          a.marks == TSAFETEXT_CONTROL,
+	      "an order with a control character comes escaped, and marked");
+	start(1);
+	LINK("sudo", ME, 0, "sudo\0rm\0/h\xd0\xbeme");
+	LINK("ic\xe2\x80\xaeknil", ME, ME, "icelink");
+	CHECK(ask("", "x") == 0 && !strcmp(a.order, "rm /h\xd0\xbeme") &&
+	          !strcmp(a.who, "ic\\u{202E}knil") &&
+	          a.marks == (TSAFETEXT_MIXED | TSAFETEXT_BIDI),
+	      "a letter of another script marks it, and who asks is escaped too");
+	start(1);
+	LINK("vault", ME, ME, "vault");
+	CHECK(ask("", "  the key\tof my store  ") == 0 &&
+	          !strcmp(a.what, "  the key\\x09of my store"),
+	      "what a program declares, without the spaces that end it");
 
 	start(1);
 	LINK("ssh", ME, ME, "ssh\0h");

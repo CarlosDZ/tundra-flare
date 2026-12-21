@@ -105,14 +105,16 @@ static void on_line(void *data, const char *line) {
 	f.dirty = 1;
 }
 
+static void apply(const struct acts *acts);
+
 static void on_ask(void *data, unsigned client, const struct ask *a) {
+	struct acts acts = {.n = 0};
 	(void)data;
-	if (!state_ask(&f.st, client, a))
+	if (!state_ask(&f.st, client, a, &acts))
 		asks_answer(&f.asks, client, NULL, 0);
+	apply(&acts);
 	f.dirty = 1;
 }
-
-static void apply(const struct acts *acts);
 
 static void on_gone(void *data, unsigned client) {
 	struct acts acts = {.n = 0};
@@ -154,12 +156,16 @@ static void show(void) {
 		const struct notice *q = queue_find(&f.st.queue, ids[i]);
 		if (it->origin == ORIGIN_ASK) {
 			const struct ask *a = &it->ask;
-			printf("ask %u %s %s %d/%d %s|%s|%s|%s\n", it->id,
-			       chain_kind(a->kind), a->who, a->attempt, a->attempts,
-			       a->what, a->detail, a->order,
-			       a->answer == ANSWER_FIELD     ? "field"
-			       : a->answer == ANSWER_OPTIONS ? "yes,no"
-			                                     : "none");
+			int shown;
+			const struct field *fl = state_field(&f.st, it->id, &shown);
+			printf("ask %u %s %s %d/%d %s|%s|%s|", it->id, chain_kind(a->kind),
+			       a->who, a->attempt, a->attempts, a->what, a->detail,
+			       a->order);
+			if (a->answer == ANSWER_FIELD)
+				printf("field %zu%s\n", fl ? field_chars(fl) : 0,
+				       shown ? " shown" : "");
+			else
+				printf("%s\n", a->answer == ANSWER_OPTIONS ? "yes,no" : "none");
 			continue;
 		}
 		printf("notice %u %s %d %s %s|%s|", it->id,
@@ -187,6 +193,10 @@ static void command(const char *line) {
 		state_erase(&f.st);
 	else if (!strcmp(line, "enter"))
 		state_enter(&f.st, &acts);
+	else if (!strcmp(line, "reveal") || !strcmp(line, "hide"))
+		state_reveal(&f.st, line[0] == 'r');
+	else if (sscanf(line, "window %d", &n) == 1)
+		state_window(&f.st, n);
 	else if (!strcmp(line, "lock") || !strcmp(line, "unlock"))
 		state_lock(&f.st, line[0] == 'l', now_ms(), &acts);
 	apply(&acts);

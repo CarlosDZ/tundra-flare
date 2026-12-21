@@ -48,6 +48,7 @@ static struct {
 		int64_t life_ms, expires;
 	} snap[FLOW_MAX];
 	struct wl_callback *frame;
+	xkb_keycode_t held;
 } s;
 
 static int64_t mono(void) {
@@ -195,9 +196,14 @@ static void draw(void) {
 			if (!sn)
 				continue;
 			flow_at(&s.flow, i, (uint64_t)now, &x, &y);
-			struct card_view v = {&sn->it, sn->color, life_of(sn, now),
+			struct card_view v = {&sn->it,
+			                      sn->color,
+			                      life_of(sn, now),
 			                      s.st->focus == fc->id && !s.st->locked,
-			                      s.st->locked};
+			                      s.st->locked,
+			                      NULL,
+			                      0};
+			v.field = state_field(s.st, fc->id, &v.shown);
 			int n = card_paint(c, x, y, &s.look, &v,
 			                   fc->leaving ? NULL : s.hits + s.nhits,
 			                   fc->leaving ? 0 : PAINT_HITS - s.nhits);
@@ -369,8 +375,13 @@ static void on_locked(void *d, struct tundra_flare_v1 *f, uint32_t locked) {
 	s.apply(&acts);
 }
 
+static void on_focus(void *d, struct tundra_flare_v1 *f, int32_t pid) {
+	(void)d, (void)f;
+	state_window(s.st, pid);
+}
+
 static const struct tundra_flare_v1_listener flare_listener = {
-    on_attend, on_locked, on_line};
+    on_attend, on_locked, on_line, on_focus};
 
 static void kb_keymap(void *d, struct wl_keyboard *k, uint32_t format,
                       int32_t fd, uint32_t size) {
@@ -399,9 +410,22 @@ static void kb_enter(void *d, struct wl_keyboard *k, uint32_t serial,
 	(void)d, (void)k, (void)serial, (void)sf, (void)keys;
 }
 
+static void hide(void) {
+	s.held = 0;
+	if (state_reveal(s.st, 0))
+		screen_update();
+}
+
 static void kb_leave(void *d, struct wl_keyboard *k, uint32_t serial,
                      struct wl_surface *sf) {
 	(void)d, (void)k, (void)serial, (void)sf;
+	hide();
+}
+
+static int reveals(xkb_keysym_t sym) {
+	return (sym == XKB_KEY_r || sym == XKB_KEY_R) &&
+	       xkb_state_mod_name_is_active(s.xs, XKB_MOD_NAME_CTRL,
+	                                    XKB_STATE_MODS_EFFECTIVE) > 0;
 }
 
 static void typed(xkb_keysym_t sym, xkb_keycode_t code, struct acts *acts) {
@@ -423,13 +447,25 @@ static void typed(xkb_keysym_t sym, xkb_keycode_t code, struct acts *acts) {
 static void kb_key(void *d, struct wl_keyboard *k, uint32_t serial,
                    uint32_t time, uint32_t key, uint32_t state) {
 	(void)d, (void)k, (void)serial, (void)time;
-	if (state != WL_KEYBOARD_KEY_STATE_PRESSED || !s.xs)
+	if (state != WL_KEYBOARD_KEY_STATE_PRESSED) {
+		if (s.held && s.held == key + 8)
+			hide();
+		return;
+	}
+	if (!s.xs)
 		return;
 	xkb_keysym_t sym = xkb_state_key_get_one_sym(s.xs, key + 8);
 	struct acts acts = {.n = 0};
 	if (state_typing(s.st)) {
+		if (reveals(sym)) {
+			s.held = key + 8;
+			if (state_reveal(s.st, 1))
+				screen_update();
+			return;
+		}
 		typed(sym, key + 8, &acts);
 		s.apply(&acts);
+		screen_update();
 		return;
 	}
 	if (sym == XKB_KEY_Escape)
@@ -444,8 +480,12 @@ static void kb_key(void *d, struct wl_keyboard *k, uint32_t serial,
 static void kb_mods(void *d, struct wl_keyboard *k, uint32_t serial,
                     uint32_t dep, uint32_t lat, uint32_t lock, uint32_t group) {
 	(void)d, (void)k, (void)serial;
-	if (s.xs)
-		xkb_state_update_mask(s.xs, dep, lat, lock, 0, 0, group);
+	if (!s.xs)
+		return;
+	xkb_state_update_mask(s.xs, dep, lat, lock, 0, 0, group);
+	if (s.held && xkb_state_mod_name_is_active(s.xs, XKB_MOD_NAME_CTRL,
+	                                           XKB_STATE_MODS_EFFECTIVE) <= 0)
+		hide();
 }
 
 static void kb_repeat(void *d, struct wl_keyboard *k, int32_t r, int32_t de) {
@@ -582,7 +622,7 @@ static void global(void *d, struct wl_registry *r, uint32_t name,
 		s.shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, 4);
 	else if (!strcmp(iface, tundra_flare_v1_interface.name)) {
 		s.flare = wl_registry_bind(r, name, &tundra_flare_v1_interface,
-		                           version < 2 ? version : 2);
+		                           version < 3 ? version : 3);
 		tundra_flare_v1_add_listener(s.flare, &flare_listener, NULL);
 	}
 }

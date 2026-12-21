@@ -54,14 +54,14 @@ static void asks(void) {
 	            &m);
 	state_alert(&st, &m);
 	struct ask r = root(500);
-	unsigned id = state_ask(&st, 31, &r);
+	unsigned id = state_ask(&st, 31, &r, NULL);
 	const struct item *it = state_item(&st, id);
 	CHECK(id && it->origin == ORIGIN_ASK && it->src == 31 &&
 	          it->ask.attempt == 1 && !it->noptions,
 	      "a card of credentials, at its first attempt and with a field");
 	CHECK(!strcmp(it->title, "confirm as root") &&
-	          !strcmp(it->body, "icelink: icelink rule add allow tcp 22 "
-	                            "\xc2\xb7 attempt 1 of 3"),
+	          !strcmp(it->body, "attempt 1 of 3\n"
+	                            "icelink: icelink rule add allow tcp 22"),
 	      "saying what, who, the order and the attempt");
 	CHECK(state_visible(&st, ids) == 2 && ids[0] == id,
 	      "before even the urgent alerts");
@@ -84,12 +84,12 @@ static void asks(void) {
 	      "the field is left for the delivery alone");
 	field_wipe(&st.field);
 
-	id = state_ask(&st, 32, &r);
+	id = state_ask(&st, 32, &r, NULL);
 	CHECK(state_item(&st, id)->ask.attempt == 2 &&
 	          strstr(state_item(&st, id)->body, "attempt 2 of 3"),
 	      "the same sudo asking again is the second attempt");
 	struct ask other = root(501);
-	unsigned id2 = state_ask(&st, 33, &other);
+	unsigned id2 = state_ask(&st, 33, &other, NULL);
 	CHECK(state_item(&st, id2)->ask.attempt == 1, "another sudo, its first");
 	acts.n = 0;
 	state_ask_gone(&st, 33, &acts);
@@ -102,7 +102,7 @@ static void asks(void) {
 	          !state_item(&st, id) && !st.field.len && !st.field.text[0],
 	      "Esc cancels it, and what was typed is wiped");
 
-	id = state_ask(&st, 34, &r);
+	id = state_ask(&st, 34, &r, NULL);
 	state_attend(&st, &acts);
 	state_type(&st, "abc", 3);
 	acts.n = 0;
@@ -130,7 +130,7 @@ static void asks(void) {
 	snprintf(host.what, sizeof(host.what), "localhost (::1)");
 	snprintf(host.detail, sizeof(host.detail), "ED25519 SHA256:x");
 	snprintf(host.who, sizeof(host.who), "git");
-	id = state_ask(&st, 40, &host);
+	id = state_ask(&st, 40, &host, NULL);
 	it = state_item(&st, id);
 	CHECK(it->noptions == 2 && !strcmp(it->label[0], "yes") &&
 	          !strcmp(it->label[1], "no") && !it->ask.attempt &&
@@ -142,7 +142,7 @@ static void asks(void) {
 	CHECK(state_answer(&st, 1, &acts) == 0 && has(ACT_ASK_ANSWER, "yes") &&
 	          act_of(ACT_ASK_ANSWER)->src == 40,
 	      "1 answers yes");
-	id = state_ask(&st, 41, &host);
+	id = state_ask(&st, 41, &host, NULL);
 	acts.n = 0;
 	CHECK(state_click(&st, id, 2, &acts) == 0 && act_of(ACT_ASK_CANCEL) &&
 	          !act_of(ACT_ASK_ANSWER),
@@ -151,13 +151,101 @@ static void asks(void) {
 	host.kind = ASK_DECLARED;
 	host.answer = ANSWER_NONE;
 	snprintf(host.who, sizeof(host.who), "ssh");
-	id = state_ask(&st, 42, &host);
+	id = state_ask(&st, 42, &host, NULL);
 	CHECK(!strcmp(state_item(&st, id)->title, "declared by ssh"),
 	      "what an unknown program asks says who declares it");
 	acts.n = 0;
 	state_attend(&st, &acts);
 	CHECK(!state_item(&st, id) && act_of(ACT_ASK_CANCEL),
 	      "a notice of ssh is closed with Super + A");
+
+	struct ask r2 = root(700);
+	r2.marks = TSAFETEXT_MIXED | TSAFETEXT_BIDI;
+	id = state_ask(&st, 43, &r2, NULL);
+	CHECK(!strcmp(queue_find(&st.queue, id)->color, STATE_ASK_MARKED) &&
+	          !strncmp(state_item(&st, id)->body,
+	                   "marked: bidi, mixed\nattempt 1 of 3\n", 35),
+	      "a card with text that looks like something else says so, in warn");
+	snprintf(r2.order, sizeof(r2.order), "%0500d", 7);
+	r2.marks = 0;
+	id = state_ask(&st, 44, &r2, NULL);
+	const char *body = state_item(&st, id)->body;
+	CHECK(strlen(body) < ITEM_BODY &&
+	          !strcmp(body + strlen(body) - 3, STATE_ELLIPSIS),
+	      "and an order too long for the card ends in an ellipsis");
+}
+
+static void windows(void) {
+	struct policy p;
+	struct ask r = root(600);
+	int shown;
+	policy_default(&p);
+	state_init(&st, &p);
+	r.npids = 4;
+	r.pids[0] = 601;
+	r.pids[1] = 600;
+	r.pids[2] = 602;
+	r.pids[3] = 603;
+
+	static const struct {
+		int window, locked, busy;
+		enum ask_answer answer;
+		int takes;
+		const char *what;
+	} rows[] = {
+	    {602, 0, 0, ANSWER_FIELD, 1, "the shell of the window in the chain"},
+	    {603, 0, 0, ANSWER_FIELD, 1, "the window itself in the chain"},
+	    {700, 0, 0, ANSWER_FIELD, 0, "another window waits for Super + A"},
+	    {0, 0, 0, ANSWER_FIELD, 0, "no window with the focus, too"},
+	    {603, 1, 0, ANSWER_FIELD, 0, "over the lock it never takes it"},
+	    {603, 0, 1, ANSWER_FIELD, 0, "nor from a notice being answered"},
+	    {603, 0, 0, ANSWER_OPTIONS, 1, "a new server takes it for its options"},
+	    {603, 0, 0, ANSWER_NONE, 0, "one that only informs, never"},
+	};
+	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+		struct alert_msg m;
+		state_init(&st, &p);
+		alerts_line("ALERT 7 casa alert 111/8 stop by tundra-blueice-arp on "
+		            "enp8s0 ts 1.0 reply force,disconnect info case D -- x",
+		            &m);
+		state_alert(&st, &m);
+		acts.n = 0;
+		if (rows[i].busy)
+			state_attend(&st, &acts);
+		state_lock(&st, rows[i].locked, 0, &acts);
+		state_window(&st, rows[i].window);
+		r.answer = rows[i].answer;
+		acts.n = 0;
+		unsigned id = state_ask(&st, 50, &r, &acts);
+		int took = st.focus == id && has(ACT_FOCUS, NULL);
+		CHECK(id && took == rows[i].takes, rows[i].what);
+	}
+
+	state_init(&st, &p);
+	state_window(&st, 603);
+	r.answer = ANSWER_FIELD;
+	unsigned id = state_ask(&st, 51, &r, &acts);
+	CHECK(state_field(&st, id, &shown) == NULL && !shown,
+	      "the field is empty until something is typed");
+	CHECK(state_reveal(&st, 1) == 1 && st.reveal, "Ctrl+R shows it");
+	state_type(&st, "secret", 6);
+	CHECK(state_field(&st, id, &shown) == &st.field && shown &&
+	          field_chars(&st.field) == 6,
+	      "what is typed, while it is held");
+	CHECK(state_reveal(&st, 0) == 1 && state_field(&st, id, &shown) && !shown,
+	      "and dots again when it is let go");
+	state_reveal(&st, 1);
+	acts.n = 0;
+	state_enter(&st, &acts);
+	field_wipe(&st.field);
+	unsigned next = state_ask(&st, 52, &r, &acts);
+	state_type(&st, "x", 1);
+	CHECK(st.focus == next && state_field(&st, next, &shown) && !shown,
+	      "the next card starts hidden");
+	acts.n = 0;
+	state_escape(&st, &acts);
+	CHECK(state_reveal(&st, 1) == 0 && !st.reveal,
+	      "and with no field to type in, Ctrl+R shows nothing");
 }
 
 int main(void) {
@@ -269,5 +357,6 @@ int main(void) {
 	          has(ACT_DBUS_ACTION, "yes") && !st.nitems,
 	      "a click on an option answers it, without Super + A");
 	asks();
+	windows();
 	return test_summary();
 }

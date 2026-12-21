@@ -15,6 +15,9 @@
 #define STATE_ACTS 8
 #define STATE_TRIES 8
 #define STATE_ASK_COLOR "accent"
+#define STATE_ASK_MARKED "warn"
+#define STATE_ASK_TEXT 1400
+#define STATE_ELLIPSIS "\xe2\x80\xa6"
 
 enum origin { ORIGIN_NETWORKD, ORIGIN_DBUS, ORIGIN_ASK };
 
@@ -80,6 +83,7 @@ struct state {
 	int nitems;
 	int locked;
 	unsigned focus;
+	int window, reveal;
 	struct field field;
 	struct try tries[STATE_TRIES];
 	uint64_t tryseq;
@@ -89,12 +93,17 @@ void state_init(struct state *st, const struct policy *p);
 int state_alert(struct state *st, const struct alert_msg *m);
 void state_alert_closed(struct state *st, unsigned nid);
 unsigned state_dbus(struct state *st, const struct dbus_notice *d);
-unsigned state_ask(struct state *st, unsigned client, const struct ask *a);
+void state_window(struct state *st, int pid);
+unsigned state_ask(struct state *st, unsigned client, const struct ask *a,
+                   struct acts *out);
 void state_ask_gone(struct state *st, unsigned client, struct acts *out);
 int state_typing(const struct state *st);
 int state_type(struct state *st, const char *s, size_t n);
 int state_erase(struct state *st);
 int state_enter(struct state *st, struct acts *out);
+int state_reveal(struct state *st, int on);
+const struct field *state_field(const struct state *st, unsigned id,
+                                int *shown);
 int state_close(struct state *st, unsigned id, struct acts *out);
 void state_attend(struct state *st, struct acts *out);
 int state_answer(struct state *st, int n, struct acts *out);

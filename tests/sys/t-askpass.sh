@@ -61,7 +61,7 @@ check "on a socket of its user alone" \
 
 from vault "'$ASK' 'the key of my store' >'$WORK/got'; echo \$? >'$WORK/rc'"
 check "tundra-askpass run by hand shows what it asks" \
-	waits shows "^ask [0-9]* declared vault 0/0 the key of my store||.*|field$"
+	waits shows "^ask [0-9]* declared vault 0/0 the key of my store||.*|field 0$"
 check "and waits for Super + A" waits shows "^notices 1 focus 0$"
 echo attend >&3
 waits shows "^notices 1 focus [1-9]"
@@ -72,6 +72,34 @@ echo enter >&3
 check "what is typed reaches who ran it" waits is "$WORK/got" "s3cret"
 check "which ends well" is "$WORK/rc" 0
 check "and the card goes" waits shows "^notices 0 focus 0$"
+
+echo "window $$" >&3
+from vault "'$ASK' 'the key of my store' >'$WORK/got'; echo \$? >'$WORK/rc'"
+check "with the window that ran it in the focus, it takes the keyboard" \
+	waits shows "^notices 1 focus [1-9]"
+echo "type abc" >&3
+echo reveal >&3
+check "Ctrl+R shows what is typed" waits shows "|field 3 shown$"
+echo hide >&3
+check "and dots again when it is let go" waits shows "|field 3$"
+echo enter >&3
+check "Enter gives it" waits is "$WORK/got" abc
+echo "window 1" >&3
+from vault "'$ASK' 'the key of my store' >'$WORK/got'; echo \$? >'$WORK/rc'"
+waits shows "^ask "
+check "with another window in the focus, it waits for Super + A" \
+	waits shows "^notices 1 focus 0$"
+echo attend >&3
+echo escape >&3
+waits shows "^notices 0 focus 0$"
+echo "window 0" >&3
+
+from vault "'$ASK' \"\$(printf 'the key\\033[2J')\" >/dev/null"
+check "a control character in what it asks comes escaped" \
+	waits shows 'declared vault 0/0 the key\\x1B\[2J|'
+echo attend >&3
+echo escape >&3
+waits shows "^notices 0 focus 0$"
 
 from vault "'$ASK' 'the key of my store' >'$WORK/got'; echo \$? >'$WORK/rc'"
 waits shows "^ask "
@@ -129,7 +157,7 @@ ssh -F /dev/null -o 'ProxyCommand=$SSHD -i -f $WORK/sshd_config' \
 	echo attend >&3
 	echo "answer 1" >&3
 	check "then the key it names" \
-		waits shows "^ask [0-9]* key git 1/3 $WORK/id||ssh .*|field$"
+		waits shows "^ask [0-9]* key git 1/3 $WORK/id||ssh .*|field 0$"
 	echo attend >&3
 	echo "type wrong" >&3
 	echo enter >&3

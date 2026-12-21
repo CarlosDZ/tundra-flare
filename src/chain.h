@@ -53,6 +53,7 @@ struct ask {
 	pid_t pids[CHAIN_MAX];
 	int npids;
 	int attempt, attempts;
+	unsigned marks;
 };
 
 int chain_stat(const char *text, struct link *l);

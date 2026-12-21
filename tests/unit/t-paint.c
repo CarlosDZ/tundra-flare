@@ -12,7 +12,7 @@
 #include <sys/stat.h>
 
 #define W 520
-#define H 900
+#define H 1500
 
 static uint32_t px[W * H];
 
@@ -43,6 +43,21 @@ static int seen(uint32_t color, int x0, int y0, int x1, int y1) {
 			if (px[y * W + x] == color)
 				return 1;
 	return 0;
+}
+
+static int runs(uint32_t color, int x0, int x1, int y) {
+	int n = 0;
+	for (int x = x0; x < x1; x++)
+		n += px[y * W + x] == color && (x == x0 || px[y * W + x - 1] != color);
+	return n;
+}
+
+static int same(int ya, int yb, int x0, int x1, int h) {
+	for (int j = 0; j < h; j++)
+		if (memcmp(px + (ya + j) * W + x0, px + (yb + j) * W + x0,
+		           (size_t)(x1 - x0) * sizeof(*px)))
+			return 0;
+	return 1;
 }
 
 static const struct item *last(struct state *st, unsigned id,
@@ -132,7 +147,7 @@ int main(void) {
 
 	const struct item *it = last(&st, mail, &color);
 	int h0 = card_height(&l, it);
-	struct card_view v = {it, color, 0.5, 0, 0};
+	struct card_view v = {it, color, 0.5, 0, 0, NULL, 0};
 	n = card_paint(c, 0, y, &l, &v, hits, PAINT_HITS);
 	struct card_box b;
 	layout_card(&l.lay, 3, 1, &b);
@@ -146,7 +161,7 @@ int main(void) {
 	y += h0 + 8;
 
 	it = last(&st, warn, &color);
-	v = (struct card_view){it, color, 1, 0, 0};
+	v = (struct card_view){it, color, 1, 0, 0, NULL, 0};
 	n = card_paint(c, 0, y, &l, &v, hits, PAINT_HITS);
 	ink = look_color(&l, color);
 	CHECK(seen(ink, 8, y + 8, 44, y + 30),
@@ -173,7 +188,7 @@ int main(void) {
 	y += card_height(&l, it) + 8;
 
 	it = last(&st, red, &color);
-	v = (struct card_view){it, color, 1, 0, 0};
+	v = (struct card_view){it, color, 1, 0, 0, NULL, 0};
 	card_paint(c, 0, y, &l, &v, hits, PAINT_HITS);
 	CHECK(look_red(color) && seen(l.red, 200, y + 20, 300, y + 30) &&
 	          seen(l.black, 60, y + 8, 400, y + 30),
@@ -183,6 +198,76 @@ int main(void) {
 	more_paint(c, 0, y, 480, &l, 2);
 	CHECK(seen(l.dim, 380, y, 480, y + more_height(&l)),
 	      "the strip of the rest says how many wait");
+	y += more_height(&l) + 8;
+
+	struct ask a;
+	memset(&a, 0, sizeof(a));
+	a.kind = ASK_ROOT;
+	a.answer = ANSWER_FIELD;
+	a.attempts = 3;
+	snprintf(a.what, sizeof(a.what), "root");
+	snprintf(a.who, sizeof(a.who), "icelink");
+	snprintf(a.order, sizeof(a.order), "icelink rule add allow tcp 22");
+	unsigned ask = state_ask(&st, 9, &a, NULL);
+	struct acts acts2 = {.n = 0};
+	state_attend(&st, &acts2);
+	state_type(&st, "secret", 6);
+	it = last(&st, ask, &color);
+	v = (struct card_view){it, color, 1, 0, 0, NULL, 0};
+	v.field = state_field(&st, ask, &v.shown);
+	layout_card(&l.lay, 2, 1, &b);
+	int k = l.lay.k, fy = y + b.answers_y, fx = b.text_x,
+	    fw = b.w - b.inset - b.text_x;
+	CHECK(card_height(&l, it) == b.h && st.focus == ask,
+	      "a card of credentials: the attempt, who and the order, and a field");
+	n = card_paint(c, 0, y, &l, &v, hits, PAINT_HITS);
+	CHECK(n == 0 && runs(l.text, fx, fx + fw, fy + l.lay.button_h / 2) == 6,
+	      "a dot for each character, and nothing to click");
+	CHECK(!seen(l.focus, fx, fy, fx + fw, fy + l.lay.button_h),
+	      "without the keyboard, a dim frame and no cursor");
+	y += b.h + 8;
+
+	v.focused = 1;
+	card_paint(c, 0, y, &l, &v, hits, PAINT_HITS);
+	fy = y + b.answers_y;
+	CHECK(seen(l.focus, fx, fy, fx + k, fy + l.lay.button_h) &&
+	          seen(l.focus, fx + 3 * k + 18 * k, fy + 3 * k,
+	               fx + 3 * k + 19 * k, fy + 4 * k),
+	      "with it, a lit frame and the cursor after the dots");
+	y += b.h + 8;
+
+	CHECK(state_reveal(&st, 1) == 1, "Ctrl+R held");
+	v.field = state_field(&st, ask, &v.shown);
+	card_paint(c, 0, y, &l, &v, hits, PAINT_HITS);
+	CHECK(v.shown &&
+	          seen(l.text, fx, y + b.answers_y, fx + fw,
+	               y + b.answers_y + l.lay.button_h) &&
+	          !same(fy, y + b.answers_y, fx, fx + fw, l.lay.button_h),
+	      "shows what is typed instead of the dots");
+	y += b.h + 8;
+	state_reveal(&st, 0);
+
+	memset(&a, 0, sizeof(a));
+	a.kind = ASK_HOST;
+	a.answer = ANSWER_OPTIONS;
+	snprintf(a.what, sizeof(a.what), "localhost (::1)");
+	snprintf(a.detail, sizeof(a.detail),
+	         "ED25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU");
+	snprintf(a.who, sizeof(a.who), "git");
+	snprintf(a.order, sizeof(a.order),
+	         "ssh git@localhost git-receive-pack '/srv/repo.git'");
+	unsigned host = state_ask(&st, 10, &a, NULL);
+	it = last(&st, host, &color);
+	v = (struct card_view){it, color, 1, 0, 0, NULL, 0};
+	n = card_paint(c, 0, y, &l, &v, hits, PAINT_HITS);
+	struct wrapped hw;
+	wrap(&l, it, &hw);
+	CHECK(n == 2 && hits[0].option == 1 && hits[1].option == 2 && hw.n == 3 &&
+	          !strncmp(it->body + hw.start[0], "SHA256:", 7) &&
+	          hw.start[2] == (size_t)(strchr(it->body, '\n') - it->body) + 1 &&
+	          !strncmp(it->body + hw.start[2], "git: ssh", 8),
+	      "a new server: its fingerprint whole, who and the order, and the "
+	      "options yes and no");
 	dump();
 	tdraw_canvas_free(c);
 	look_free(&l);

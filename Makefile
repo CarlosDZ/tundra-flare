@@ -15,11 +15,12 @@ CONF_DEV ?= $(wildcard ../tundra-libconf)
 BLUEICE_DEV ?= $(wildcard ../tundra-libblueice)
 DRAW_DEV ?= $(wildcard ../tundra-libdraw)
 TOA_DEV ?= $(wildcard ../tundra-libtoa)
-DEV_BUILDS = $(foreach d,$(CONF_DEV) $(BLUEICE_DEV) $(DRAW_DEV) $(TOA_DEV),$(abspath $(d))/build)
-TUNDRA_INC += $(foreach d,$(CONF_DEV) $(BLUEICE_DEV) $(DRAW_DEV),-I$(d)/include)
+SAFETEXT_DEV ?= $(wildcard ../tundra-libsafetext)
+DEV_BUILDS = $(foreach d,$(CONF_DEV) $(BLUEICE_DEV) $(DRAW_DEV) $(TOA_DEV) $(SAFETEXT_DEV),$(abspath $(d))/build)
+TUNDRA_INC += $(foreach d,$(CONF_DEV) $(BLUEICE_DEV) $(DRAW_DEV) $(SAFETEXT_DEV),-I$(d)/include)
 TUNDRA_INC += -I$(PROTO) $(shell $(PKG_CONFIG) --cflags $(TUNDRA_WL_PKGS))
 TUNDRA_LIBS = $(DEV_BUILDS:%=-L%) $(DEV_BUILDS:%=-Wl,-rpath-link,%) \
-              -ltundra-draw -ltundra-conf -ltundra-blueice \
+              -ltundra-draw -ltundra-conf -ltundra-blueice -ltundra-safetext \
               $(shell $(PKG_CONFIG) --libs $(TUNDRA_WL_PKGS)) -lm
 TEST_RPATH = $(DEV_BUILDS:%=-Wl,-rpath,%)
 empty :=
