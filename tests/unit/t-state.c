@@ -248,6 +248,35 @@ static void windows(void) {
 	      "and with no field to type in, Ctrl+R shows nothing");
 }
 
+static void textless(void) {
+	struct policy p;
+	struct alert_msg m;
+	struct ask r = root(600);
+	policy_default(&p);
+	state_init(&st, &p);
+	r.npids = 1;
+	r.pids[0] = 600;
+	state_window(&st, 600);
+	acts.n = 0;
+	unsigned id = state_ask(&st, 60, &r, &acts);
+	alerts_line("ALERT 7 casa alert 111/8 stop by tundra-blueice-arp on "
+	            "enp8s0 ts 1.0 reply force,disconnect info case D -- x",
+	            &m);
+	state_alert(&st, &m);
+	acts.n = 0;
+	state_textless(&st, 1, &acts);
+	CHECK(id && !state_item(&st, id) && act_of(ACT_ASK_CANCEL) &&
+	          act_of(ACT_ASK_CANCEL)->src == 60 && has(ACT_UNFOCUS, NULL) &&
+	          !st.focus && st.nitems == 1,
+	      "without text, a card that asks is cancelled, the notices stay");
+	acts.n = 0;
+	CHECK(state_ask(&st, 61, &r, &acts) == 0 && st.nitems == 1 && !acts.n,
+	      "and the next asks are not shown");
+	state_textless(&st, 0, &acts);
+	CHECK(state_ask(&st, 62, &r, &acts) != 0 && st.nitems == 2,
+	      "with text again, they are");
+}
+
 int main(void) {
 	struct policy p;
 	policy_default(&p);
@@ -358,5 +387,6 @@ int main(void) {
 	      "a click on an option answers it, without Super + A");
 	asks();
 	windows();
+	textless();
 	return test_summary();
 }

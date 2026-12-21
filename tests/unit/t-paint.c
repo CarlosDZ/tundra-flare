@@ -145,7 +145,34 @@ int main(void) {
 	const char *color;
 	int y = 0, n;
 
-	const struct item *it = last(&st, mail, &color);
+	const struct item *it = last(&st, warn, &color);
+	f = fopen(p, "w");
+	fprintf(f, "ui = %s/none.ttf\nui.bold = %s/none.ttf\n", home, home);
+	fclose(f);
+	struct look bare;
+	int bare_ok = look_load(&bare, 24) == 0 && !bare.title && !bare.body &&
+	              bare.lay.k == 3 && bare.told;
+	struct card_view bv = {it, color, 1, 0, 0, NULL, 0};
+	n = card_paint(c, 0, 0, &bare, &bv, hits, PAINT_HITS);
+	CHECK(bare_ok && n == 2 &&
+	          seen(look_color(&bare, color), 0, 0, W, card_height(&bare, it)),
+	      "without its font, flare still draws the card and its buttons");
+	CHECK(look_line(&bare, 36) == 0 && bare.lay.k == 5 && !bare.title,
+	      "and a new line is taken, still without text");
+	look_free(&bare);
+	memset(px, 0, sizeof(px));
+	f = fopen(p, "w");
+	fputs("ui = /usr/share/fonts/TTF/DejaVuSansMono.ttf\n"
+	      "ui.bold = /usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf\n",
+	      f);
+	fclose(f);
+	if (!l.title) {
+		printf("# no /usr/share/fonts/TTF/DejaVuSansMono.ttf: the text is "
+		       "not checked\n");
+		return test_summary();
+	}
+
+	it = last(&st, mail, &color);
 	int h0 = card_height(&l, it);
 	struct card_view v = {it, color, 0.5, 0, 0, NULL, 0};
 	n = card_paint(c, 0, y, &l, &v, hits, PAINT_HITS);

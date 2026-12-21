@@ -97,6 +97,10 @@ are drawings of the toa format in
 one of the same name in `~/.config/tundra/flare/art` goes instead. Those of
 D-Bus are a frame with their label in `ui`. The digits are the `font.toa` of
 borealis. The drawings that come with flare are for development: the word.
+The text is in the `ui` and `ui.bold` fonts of libdraw; without them flare says
+so once and draws its notices without text. A card that asks for credentials is
+never shown without saying what for: tundra-askpass is answered as cancelled,
+so sudo or ssh fail as with a no, and flare says who asked.
 
 ## Policy
 

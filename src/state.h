@@ -83,7 +83,7 @@ struct state {
 	int nitems;
 	int locked;
 	unsigned focus;
-	int window, reveal;
+	int window, reveal, textless;
 	struct field field;
 	struct try tries[STATE_TRIES];
 	uint64_t tryseq;
@@ -94,6 +94,7 @@ int state_alert(struct state *st, const struct alert_msg *m);
 void state_alert_closed(struct state *st, unsigned nid);
 unsigned state_dbus(struct state *st, const struct dbus_notice *d);
 void state_window(struct state *st, int pid);
+void state_textless(struct state *st, int on, struct acts *out);
 unsigned state_ask(struct state *st, unsigned client, const struct ask *a,
                    struct acts *out);
 void state_ask_gone(struct state *st, unsigned client, struct acts *out);

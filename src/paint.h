@@ -25,6 +25,7 @@ struct look {
 	struct glyphs digits;
 	struct art_file font, answers;
 	uint32_t surface, text, dim, focus, red, black;
+	int told;
 };
 
 struct hit {

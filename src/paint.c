@@ -86,30 +86,45 @@ static void art_free(struct art_file *a) {
 	memset(a, 0, sizeof(*a));
 }
 
+static int text_w(struct tdraw_font *f, const char *s, size_t n) {
+	int w = f ? tdraw_text_width(f, s, n) : 0;
+	return w > 0 ? w : 0;
+}
+
+static int text_h(const struct tdraw_font *f) {
+	struct tdraw_font_metrics m;
+	if (!f)
+		return 0;
+	tdraw_font_metrics(f, &m);
+	return m.height;
+}
+
 int look_line(struct look *l, int line) {
 	const char *err;
-	struct tdraw_font_metrics m;
 	int title = line * 5 / 6, body = line * 3 / 4;
 	struct tdraw_font *t = tdraw_font_open("ui.bold", title, &err);
 	if (!t)
 		t = tdraw_font_open("ui", title, &err);
 	struct tdraw_font *b = tdraw_font_open("ui", body, &err);
 	if (!t || !b) {
-		fprintf(stderr, "tundra-flare: no ui font: %s\n", err);
 		tdraw_font_free(t);
 		tdraw_font_free(b);
-		return -1;
+		if (l->title && l->body)
+			return -1;
+		if (!l->told)
+			fprintf(stderr, "tundra-flare: no ui font, no text: %s\n", err);
+		l->told = 1;
+		tdraw_font_free(l->title);
+		tdraw_font_free(l->body);
+		l->title = l->body = NULL;
+		layout_look(line, title, body, &l->lay);
+		return 0;
 	}
 	tdraw_font_free(l->title);
 	tdraw_font_free(l->body);
 	l->title = t;
 	l->body = b;
-	int th, bh;
-	tdraw_font_metrics(t, &m);
-	th = m.height;
-	tdraw_font_metrics(b, &m);
-	bh = m.height;
-	layout_look(line, th, bh, &l->lay);
+	layout_look(line, text_h(t), text_h(b), &l->lay);
 	return 0;
 }
 
@@ -143,7 +158,7 @@ void look_free(struct look *l) {
 }
 
 static int measure(void *ctx, const char *s, size_t n) {
-	return tdraw_text_width(ctx, s, n);
+	return text_w(ctx, s, n);
 }
 
 static void wrap(const struct look *l, const struct item *it,
@@ -171,8 +186,8 @@ int card_height(const struct look *l, const struct item *it) {
 
 static void fit(struct tdraw_font *f, const char *s, size_t n, int room,
                 int cut, char *out, size_t size) {
-	int dots = tdraw_text_width(f, ELLIPSIS, strlen(ELLIPSIS));
-	if (!cut && tdraw_text_width(f, s, n) <= room) {
+	int dots = text_w(f, ELLIPSIS, strlen(ELLIPSIS));
+	if (!cut && text_w(f, s, n) <= room) {
 		snprintf(out, size, "%.*s", (int)n, s);
 		return;
 	}
@@ -180,7 +195,7 @@ static void fit(struct tdraw_font *f, const char *s, size_t n, int room,
 		do
 			n--;
 		while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80);
-		if (tdraw_text_width(f, s, n) + dots <= room)
+		if (text_w(f, s, n) + dots <= room)
 			break;
 	}
 	while (n > 0 && s[n - 1] == ' ')
@@ -268,8 +283,7 @@ static int answers(struct tdraw_canvas *c, int x, int y, int right,
 		int dw = l->digits.mask ? glyphs_width(&l->digits, 1, k) : 0;
 		int aw = 0, ah = 0, art = answer_art(l, it, i, &aw, &ah);
 		int lw =
-		    art ? aw * k
-		        : tdraw_text_width(l->body, it->label[i], strlen(it->label[i]));
+		    art ? aw * k : text_w(l->body, it->label[i], strlen(it->label[i]));
 		int w = 2 * k + 2 * k + dw + 2 * k + (lw > 0 ? lw : 0) + 2 * k + k;
 		if (x + w > right)
 			break;
@@ -284,10 +298,8 @@ static int answers(struct tdraw_canvas *c, int x, int y, int right,
 			else
 				tdraw_art(c, l->answers.art, cx, y + (h - ah * k) / 2, k, 0);
 		} else {
-			struct tdraw_font_metrics m;
-			tdraw_font_metrics(l->body, &m);
-			tdraw_text(c, l->body, cx, y + (h - m.height) / 2, it->label[i],
-			           strlen(it->label[i]), ink);
+			tdraw_text(c, l->body, cx, y + (h - text_h(l->body)) / 2,
+			           it->label[i], strlen(it->label[i]), ink);
 		}
 		if (n < max)
 			hits[n++] = (struct hit){it->id, i + 1, x, y, w, h};
@@ -298,7 +310,7 @@ static int answers(struct tdraw_canvas *c, int x, int y, int right,
 
 static size_t tail(struct tdraw_font *f, const char *s, size_t n, int room) {
 	size_t at = 0;
-	while (at < n && tdraw_text_width(f, s + at, n - at) > room) {
+	while (at < n && text_w(f, s + at, n - at) > room) {
 		do
 			at++;
 		while (at < n && ((unsigned char)s[at] & 0xC0) == 0x80);
@@ -313,12 +325,10 @@ static void field_paint(struct tdraw_canvas *c, int x, int y, int right,
 	const struct field *f = v->field;
 	frame(c, x, y, w, h, k, v->focused ? l->focus : l->dim);
 	if (f && f->len && v->shown) {
-		struct tdraw_font_metrics m;
 		size_t at = tail(l->body, f->text, f->len, room);
-		tdraw_font_metrics(l->body, &m);
-		tdraw_text(c, l->body, in, y + (h - m.height) / 2, f->text + at,
+		tdraw_text(c, l->body, in, y + (h - text_h(l->body)) / 2, f->text + at,
 		           f->len - at, l->text);
-		end = in + tdraw_text_width(l->body, f->text + at, f->len - at);
+		end = in + text_w(l->body, f->text + at, f->len - at);
 	} else if (f && f->len) {
 		int pitch = 3 * k, most = room / pitch;
 		size_t n = field_chars(f);
@@ -386,7 +396,7 @@ void more_paint(struct tdraw_canvas *c, int x, int y, int w,
 	int h = more_height(l);
 	snprintf(t, sizeof(t), "+%d", more);
 	tdraw_rect(c, (float)x, (float)y, (float)w, (float)h, 8, &fill);
-	int tw = tdraw_text_width(l->body, t, strlen(t));
+	int tw = text_w(l->body, t, strlen(t));
 	tdraw_text(c, l->body, x + w - tw - 4 * l->lay.k, y + 2 * l->lay.k, t,
 	           strlen(t), l->dim);
 }

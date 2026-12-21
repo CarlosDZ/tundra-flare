@@ -180,6 +180,25 @@ else
 	echo "# no sshd, ssh-keygen or setsid; ssh skipped"
 fi
 
+rm -f "$WORK/rc"
+fields=$(grep -c '|field' "$WORK/out")
+echo "textless 1" >&3
+from sudo "'$ASK' '[sudo] password for me: ' >/dev/null && true; \
+echo \$? >'$WORK/rc'"
+check "without text, what sudo -A asks fails as a no" waits is "$WORK/rc" 1
+check "with no card with a field drawn" \
+	[ "$(grep -c '|field' "$WORK/out")" = "$fields" ]
+check "and flare says who asked" \
+	grep -q "no text to show what sudo asks, cancelled" "$WORK/err"
+rm -f "$WORK/rc"
+from "$(printf 'su\033[2Jdo')" "'$ASK' 'x' >/dev/null; echo \$? >'$WORK/rc'"
+waits is "$WORK/rc" 1
+check "in its safe form, never raw" \
+	grep -q 'no text to show what su\\x1B\[2Jdo asks, cancelled' "$WORK/err"
+check "with no escape reaching the log" \
+	[ "$(tr -cd '\033' <"$WORK/err" | wc -c)" = 0 ]
+echo "textless 0" >&3
+
 exec 3>&-
 wait $flare 2>/dev/null
 check "flare takes its socket away when it ends" test ! -e "$SOCK"

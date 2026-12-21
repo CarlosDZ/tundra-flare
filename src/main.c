@@ -112,6 +112,10 @@ static void on_ask(void *data, unsigned client, const struct ask *a) {
 	(void)data;
 	if (!state_ask(&f.st, client, a, &acts))
 		asks_answer(&f.asks, client, NULL, 0);
+	if (f.st.textless)
+		fprintf(stderr,
+		        "tundra-flare: no text to show what %s asks, cancelled\n",
+		        a->who);
 	apply(&acts);
 	f.dirty = 1;
 }
@@ -197,6 +201,8 @@ static void command(const char *line) {
 		state_reveal(&f.st, line[0] == 'r');
 	else if (sscanf(line, "window %d", &n) == 1)
 		state_window(&f.st, n);
+	else if (sscanf(line, "textless %d", &n) == 1)
+		state_textless(&f.st, n, &acts);
 	else if (!strcmp(line, "lock") || !strcmp(line, "unlock"))
 		state_lock(&f.st, line[0] == 'l', now_ms(), &acts);
 	apply(&acts);

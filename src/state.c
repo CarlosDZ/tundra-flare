@@ -241,9 +241,24 @@ static int takes(const struct state *st, const struct ask *a) {
 	return 0;
 }
 
+void state_textless(struct state *st, int on, struct acts *out) {
+	st->textless = on != 0;
+	for (int i = st->nitems - 1; on && i >= 0; i--) {
+		struct item *it = &st->item[i];
+		if (it->origin != ORIGIN_ASK)
+			continue;
+		push(out, ACT_ASK_CANCEL, it, 0, NULL);
+		if (st->focus == it->id)
+			push(out, ACT_UNFOCUS, NULL, 0, NULL);
+		drop(st, it->id);
+	}
+}
+
 unsigned state_ask(struct state *st, unsigned client, const struct ask *a,
                    struct acts *out) {
 	struct notice n;
+	if (st->textless)
+		return 0;
 	memset(&n, 0, sizeof(n));
 	n.top = 1;
 	n.urgent = 1;

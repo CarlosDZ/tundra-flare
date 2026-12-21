@@ -207,6 +207,37 @@ refused() {
 	kill $bo 2>/dev/null
 	wait $bo 2>/dev/null
 }
+printf 'ui = %s/none.ttf\nui.bold = %s/none.ttf\n' "$WORK" "$WORK" \
+	>"$XDG_CONFIG_HOME/tundra/fonts"
+TUNDRA_BOREALIS_FLARE="$B/build/test/tundra-flare" \
+	"$BO/build/test/tundra-borealis" 2>"$WORK/nofont.log" &
+bo=$!
+check "without its font flare starts all the same" waits flare "client=1 bound=1"
+first=$(pgrep -x tundra-flare)
+busctl --user call org.freedesktop.Notifications \
+	/org/freedesktop/Notifications org.freedesktop.Notifications Notify \
+	-- "susssasa{sv}i" app 0 "" Hello there 0 0 -1 >/dev/null 2>&1
+check "and shows a notice, without its text" \
+	waits flare "client=1 bound=1 surfaces=1"
+check "saying so once" [ "$(grep -c 'no ui font' "$WORK/nofont.log")" = 1 ]
+waits flare "client=1 bound=1 surfaces=0"
+"$FLARE_ASKPASS_EXE" 'the key of my store' >/dev/null 2>&1
+echo $? >"$WORK/nofont.rc"
+check "but a card that asks is not shown without saying what for" \
+	[ "$(cat "$WORK/nofont.rc")" = 1 ]
+check "nothing is drawn for it" flare "client=1 bound=1 surfaces=0"
+check "and flare says so" grep -q "no text to show what .* asks, cancelled" \
+	"$WORK/nofont.log"
+sleep 0.5
+alive() {
+	[ -n "$first" ] && [ "$(pgrep -x tundra-flare)" = "$first" ]
+}
+check "and it does not die" alive
+kill $bo 2>/dev/null
+wait $bo 2>/dev/null
+printf 'ui = /usr/share/fonts/TTF/DejaVuSansMono.ttf\n' \
+	>"$XDG_CONFIG_HOME/tundra/fonts"
+
 refused session env -u FLARE_SESSION \
 	TUNDRA_BOREALIS_FLARE="$B/build/test/tundra-flare"
 check "borealis not started by icegate cannot run flare" \
