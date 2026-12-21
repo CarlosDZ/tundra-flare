@@ -88,17 +88,21 @@ reported and the defaults are used.
 
 ## Confinement
 
-`2755 root:network`, so that only it opens the socket of tundra-networkd. Once
+`2755 root:network`, so that only it opens the socket of tundra-networkd. It
+runs only if the other end of its inherited `WAYLAND_SOCKET` is the
+`/usr/bin/tundra-borealis` that tundra-icegate started for the session. Once
 started, seccomp kills it on running a program, tracing another, mounting and
 the like, and refuses any socket but `AF_UNIX` and executable memory.
 
 ## Exit status
 
-`0` on success, `1` when it cannot run and `2` on invalid usage.
+`0` on success, `1` when it cannot run or its compositor is refused, and `2` on
+invalid usage.
 
 ## Tests
 
 `make check-unit` builds and runs the unit tests with ASan and UBSan.
 `make check` adds the program with a fake tundra-networkd and a D-Bus of its
-own, and, with a test build of tundra-borealis next to it, the notices drawn.
+own, and, with a test build of tundra-borealis next to it, the notices drawn
+and the compositors refused.
 

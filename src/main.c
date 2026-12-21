@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,6 +10,7 @@
 
 #include "alerts.h"
 #include "cli.h"
+#include "compositor.h"
 #include "netd.h"
 #include "notify.h"
 #include "sandbox.h"
@@ -17,6 +19,8 @@
 
 #define POLICY_PATH "/etc/tundra/flare"
 #define NETD_PATH "/run/tundra/network.socket"
+#define BOREALIS_PATH "/usr/bin/tundra-borealis"
+#define SESSION_NAME "tundra-icegate"
 #define FILE_MAX (1 << 16)
 
 static struct {
@@ -57,6 +61,27 @@ static void load_policy(struct policy *p) {
 		policy_default(p);
 	}
 	free(buf);
+}
+
+static int admit(void) {
+	struct peer_seen seen;
+	struct peer_want want = {setting("FLARE_BOREALIS", BOREALIS_PATH),
+	                         setting("FLARE_SESSION", SESSION_NAME), 0};
+	const char *uid = setting("FLARE_SESSION_UID", NULL);
+	int fd = peer_socket(getenv("WAYLAND_SOCKET"));
+	enum peer_verdict v = PEER_NO_SOCKET;
+	if (uid)
+		want.session_uid = (uid_t)strtoul(uid, NULL, 10);
+	if (fd >= 0)
+		v = compositor_inspect(fd, &seen) < 0 ? PEER_UNREADABLE
+		                                      : peer_judge(&seen, &want);
+	if (v != PEER_OK) {
+		fprintf(stderr, "tundra-flare: %s, refused\n", peer_why(v));
+		return -1;
+	}
+	unsetenv("WAYLAND_SOCKET");
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
+	return fd;
 }
 
 static void changed(void *data) {
@@ -150,12 +175,15 @@ static int sooner(int a, int b) {
 
 static int run(void) {
 	struct policy p;
-	load_policy(&p);
-	state_init(&f.st, &p);
+	int wl = -1;
 #ifdef FLARE_TEST
 	f.headless = getenv("FLARE_HEADLESS") != NULL;
 #endif
-	if (!f.headless && screen_open(&f.st, apply) < 0)
+	if (!f.headless && (wl = admit()) < 0)
+		return 1;
+	load_policy(&p);
+	state_init(&f.st, &p);
+	if (!f.headless && screen_open(&f.st, apply, wl) < 0)
 		return 1;
 	netd_init(&f.netd, setting("FLARE_NETD", NETD_PATH));
 	netd_connect(&f.netd, now_ms());

@@ -573,14 +573,14 @@ static void global_remove(void *d, struct wl_registry *r, uint32_t name) {
 static const struct wl_registry_listener registry_listener = {global,
                                                               global_remove};
 
-int screen_open(struct state *st, void (*apply)(const struct acts *)) {
+int screen_open(struct state *st, void (*apply)(const struct acts *), int fd) {
 	s.st = st;
 	s.apply = apply;
 	if (look_load(&s.look, PAINT_LINE) < 0)
 		return -1;
 	flow_init(&s.flow, FLOW_MS);
 	s.xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-	s.dpy = wl_display_connect(NULL);
+	s.dpy = wl_display_connect_to_fd(fd);
 	if (!s.dpy || !s.xkb) {
 		fprintf(stderr,
 		        "tundra-flare: cannot connect to the Wayland display\n");

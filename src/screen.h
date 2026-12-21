@@ -3,7 +3,7 @@
 
 #include "state.h"
 
-int screen_open(struct state *st, void (*apply)(const struct acts *));
+int screen_open(struct state *st, void (*apply)(const struct acts *), int fd);
 int screen_fd(void);
 int screen_prepare(void);
 int screen_dispatch(int readable);

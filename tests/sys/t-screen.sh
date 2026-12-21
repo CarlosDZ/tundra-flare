@@ -36,6 +36,9 @@ mkdir -p "$XDG_CONFIG_HOME/tundra"
 printf 'ui = /usr/share/fonts/TTF/DejaVuSansMono.ttf\n' >"$XDG_CONFIG_HOME/tundra/fonts"
 printf 'dbus {\n\tlife = 2\n}\n\nnetworkd {\n\tcolors = warn alert\n\tlife = attended\n\toptions = yes\n}\n' >"$FLARE_POLICY"
 export TUNDRA_FLARE_ART=$B/build/art TUNDRA_BOREALIS_ART=$B/build/test/art
+FLARE_BOREALIS=$(readlink -f "$BO/build/test/tundra-borealis")
+FLARE_SESSION=$(cat /proc/$$/comm) FLARE_SESSION_UID=$(id -u)
+export FLARE_BOREALIS FLARE_SESSION FLARE_SESSION_UID
 ASK=$BO/build/test/tools/ask
 
 python3 - "$FLARE_NETD" "$WORK/replies" <<'EOP' &
@@ -129,9 +132,41 @@ check "sliding in from the right" waits sliding
 check "to its place" waits in_place
 check "and goes when its life ends" waits flare "client=1 bound=1 surfaces=0"
 
+WAYLAND_DISPLAY=wayland-0 "$B/build/test/tundra-flare" 2>"$WORK/hand" </dev/null
+check "flare run on WAYLAND_DISPLAY is refused" test "$?" = 1
+check "for not having the socket of borealis" grep -q "no WAYLAND_SOCKET" "$WORK/hand"
+python3 - "$B/build/test/tundra-flare" "$WORK/fake" <<'EOP'
+import os, socket, subprocess, sys
+a, b = socket.socketpair()
+env = dict(os.environ, WAYLAND_SOCKET=str(b.fileno()))
+with open(sys.argv[2], "w") as err:
+    r = subprocess.run([sys.argv[1]], pass_fds=[b.fileno()], env=env,
+                       stdin=subprocess.DEVNULL, stderr=err)
+err = open(sys.argv[2]).read()
+sys.exit(0 if r.returncode == 1 and "not tundra-borealis" in err else 1)
+EOP
+check "and on the socket of another compositor" test "$?" = 0
+
 kill $bo $fake 2>/dev/null
 wait $bo 2>/dev/null
 grep -v "listening on\|art:\|no fonts" "$WORK/borealis.log" | sed 's/^/# /' | head -10
+
+refused() {
+	log=$WORK/$1.log
+	shift
+	"$@" "$BO/build/test/tundra-borealis" 2>"$log" &
+	bo=$!
+	waits grep -q "tundra-flare keeps dying" "$log"
+	kill $bo 2>/dev/null
+	wait $bo 2>/dev/null
+}
+refused session env -u FLARE_SESSION \
+	TUNDRA_BOREALIS_FLARE="$B/build/test/tundra-flare"
+check "borealis not started by icegate cannot run flare" \
+	grep -q "not started by tundra-icegate, refused" "$WORK/session.log"
+refused package env TUNDRA_BOREALIS_FLARE="$B/tundra-flare"
+check "nor the flare of the package, which ignores the test settings" \
+	grep -q "not tundra-borealis, refused" "$WORK/package.log"
 rm -rf "$WORK"
 printf '# %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
