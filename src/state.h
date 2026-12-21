@@ -4,6 +4,8 @@
 #include <stdint.h>
 
 #include "alerts.h"
+#include "chain.h"
+#include "field.h"
 #include "policy.h"
 #include "queue.h"
 
@@ -11,8 +13,10 @@
 #define ITEM_BODY 512
 #define ITEM_SENDER 64
 #define STATE_ACTS 8
+#define STATE_TRIES 8
+#define STATE_ASK_COLOR "accent"
 
-enum origin { ORIGIN_NETWORKD, ORIGIN_DBUS };
+enum origin { ORIGIN_NETWORKD, ORIGIN_DBUS, ORIGIN_ASK };
 
 struct item {
 	unsigned id, src;
@@ -22,6 +26,7 @@ struct item {
 	char key[ALERT_OPTIONS][ALERT_TOKEN + 1];
 	char label[ALERT_OPTIONS][ALERT_TOKEN + 1];
 	int noptions, level;
+	struct ask ask;
 };
 
 enum act_kind {
@@ -29,7 +34,10 @@ enum act_kind {
 	ACT_DBUS_CLOSED,
 	ACT_DBUS_ACTION,
 	ACT_FOCUS,
-	ACT_UNFOCUS
+	ACT_UNFOCUS,
+	ACT_ASK_SECRET,
+	ACT_ASK_ANSWER,
+	ACT_ASK_CANCEL
 };
 
 enum dbus_reason { DBUS_EXPIRED = 1, DBUS_DISMISSED = 2, DBUS_CLOSED = 3 };
@@ -56,6 +64,15 @@ struct dbus_notice {
 	int nactions;
 };
 
+struct try {
+	pid_t pid;
+	unsigned long long start;
+	enum ask_kind kind;
+	char what[ASK_TEXT];
+	int count;
+	uint64_t seq;
+};
+
 struct state {
 	struct policy policy;
 	struct queue queue;
@@ -63,12 +80,21 @@ struct state {
 	int nitems;
 	int locked;
 	unsigned focus;
+	struct field field;
+	struct try tries[STATE_TRIES];
+	uint64_t tryseq;
 };
 
 void state_init(struct state *st, const struct policy *p);
 int state_alert(struct state *st, const struct alert_msg *m);
 void state_alert_closed(struct state *st, unsigned nid);
 unsigned state_dbus(struct state *st, const struct dbus_notice *d);
+unsigned state_ask(struct state *st, unsigned client, const struct ask *a);
+void state_ask_gone(struct state *st, unsigned client, struct acts *out);
+int state_typing(const struct state *st);
+int state_type(struct state *st, const char *s, size_t n);
+int state_erase(struct state *st);
+int state_enter(struct state *st, struct acts *out);
 int state_close(struct state *st, unsigned id, struct acts *out);
 void state_attend(struct state *st, struct acts *out);
 int state_answer(struct state *st, int n, struct acts *out);

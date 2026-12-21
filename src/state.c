@@ -29,11 +29,18 @@ const struct item *state_item(const struct state *st, unsigned id) {
 
 static void drop(struct state *st, unsigned id) {
 	struct item *it = find(st, id);
+	if (st->field.owner == id)
+		field_wipe(&st->field);
 	queue_remove(&st->queue, id);
 	if (it)
 		*it = st->item[--st->nitems];
 	if (st->focus == id)
 		st->focus = 0;
+}
+
+static void settle(struct state *st) {
+	if (st->field.owner && st->field.owner != st->focus)
+		field_wipe(&st->field);
 }
 
 static void push(struct acts *out, enum act_kind k, const struct item *it,
@@ -128,6 +135,148 @@ unsigned state_dbus(struct state *st, const struct dbus_notice *d) {
 	return it->id;
 }
 
+static int attempt(struct state *st, const struct ask *a) {
+	struct try *t = NULL, *old = &st->tries[0];
+	for (int i = 0; i < STATE_TRIES; i++) {
+		struct try *e = &st->tries[i];
+		if (e->count && e->pid == a->asker && e->start == a->asker_start &&
+		    e->kind == a->kind && !strcmp(e->what, a->what))
+			t = e;
+		if (e->seq < old->seq)
+			old = e;
+	}
+	if (!t) {
+		t = old;
+		memset(t, 0, sizeof(*t));
+		t->pid = a->asker;
+		t->start = a->asker_start;
+		t->kind = a->kind;
+		snprintf(t->what, sizeof(t->what), "%s", a->what);
+	}
+	t->seq = ++st->tryseq;
+	return ++t->count;
+}
+
+static void ask_texts(struct item *it) {
+	const struct ask *a = &it->ask;
+	char tries[48] = "";
+	if (a->attempts)
+		snprintf(tries, sizeof(tries), " \xc2\xb7 attempt %d of %d", a->attempt,
+		         a->attempt > a->attempts ? a->attempt : a->attempts);
+	switch (a->kind) {
+	case ASK_ROOT:
+		snprintf(it->title, sizeof(it->title), "confirm as %.64s", a->what);
+		break;
+	case ASK_KEY:
+		snprintf(it->title, sizeof(it->title), "the passphrase of key %.120s",
+		         a->what);
+		break;
+	case ASK_PASSWORD:
+		snprintf(it->title, sizeof(it->title), "the password of %.120s",
+		         a->what);
+		break;
+	case ASK_PIN:
+		snprintf(it->title, sizeof(it->title), "the PIN of %.24s key %.100s",
+		         a->detail, a->what);
+		break;
+	case ASK_HOST:
+		snprintf(it->title, sizeof(it->title), "a new server: %.120s", a->what);
+		break;
+	case ASK_DECLARED:
+		snprintf(it->title, sizeof(it->title), "declared by %.64s", a->who);
+		break;
+	}
+	if (a->kind == ASK_HOST)
+		snprintf(it->body, sizeof(it->body), "%.140s \xc2\xb7 %.64s: %.280s",
+		         a->detail, a->who, a->order);
+	else if (a->kind == ASK_DECLARED)
+		snprintf(it->body, sizeof(it->body), "%.300s \xc2\xb7 %.200s", a->what,
+		         a->order);
+	else
+		snprintf(it->body, sizeof(it->body), "%.64s: %.380s%s", a->who,
+		         a->order, tries);
+}
+
+unsigned state_ask(struct state *st, unsigned client, const struct ask *a) {
+	struct notice n;
+	memset(&n, 0, sizeof(n));
+	n.top = 1;
+	n.urgent = 1;
+	n.weight = POLICY_WEIGHT_MAX;
+	n.noptions = a->answer == ANSWER_OPTIONS ? 2
+	             : a->answer == ANSWER_FIELD ? 1
+	                                         : 0;
+	n.life_ms = NOTICE_NEVER;
+	n.expires = NOTICE_NEVER;
+	snprintf(n.color, sizeof(n.color), "%s", STATE_ASK_COLOR);
+	struct item *it = add(st, &n);
+	if (!it)
+		return 0;
+	it->origin = ORIGIN_ASK;
+	it->src = client;
+	it->ask = *a;
+	if (a->attempts)
+		it->ask.attempt = attempt(st, a);
+	if (a->answer == ANSWER_OPTIONS) {
+		it->noptions = 2;
+		snprintf(it->key[0], sizeof(it->key[0]), "yes");
+		snprintf(it->key[1], sizeof(it->key[1]), "no");
+		memcpy(it->label, it->key, sizeof(it->label));
+	}
+	ask_texts(it);
+	return it->id;
+}
+
+void state_ask_gone(struct state *st, unsigned client, struct acts *out) {
+	struct item *it = find_src(st, ORIGIN_ASK, client);
+	if (!it)
+		return;
+	if (st->focus == it->id)
+		push(out, ACT_UNFOCUS, NULL, 0, NULL);
+	drop(st, it->id);
+}
+
+static struct item *typed_into(const struct state *st) {
+	struct item *it = st->focus ? find((struct state *)st, st->focus) : NULL;
+	if (!it || st->locked || it->origin != ORIGIN_ASK ||
+	    it->ask.answer != ANSWER_FIELD)
+		return NULL;
+	return it;
+}
+
+int state_typing(const struct state *st) { return typed_into(st) != NULL; }
+
+int state_type(struct state *st, const char *s, size_t n) {
+	struct item *it = typed_into(st);
+	if (!it)
+		return -1;
+	if (st->field.owner != it->id) {
+		field_wipe(&st->field);
+		st->field.owner = it->id;
+	}
+	return field_type(&st->field, s, n);
+}
+
+int state_erase(struct state *st) {
+	struct item *it = typed_into(st);
+	if (!it || st->field.owner != it->id)
+		return -1;
+	return field_erase(&st->field);
+}
+
+int state_enter(struct state *st, struct acts *out) {
+	struct item *it = typed_into(st);
+	if (!it)
+		return -1;
+	if (st->field.owner != it->id)
+		field_wipe(&st->field);
+	st->field.owner = 0;
+	push(out, ACT_ASK_SECRET, it, 0, NULL);
+	push(out, ACT_UNFOCUS, NULL, 0, NULL);
+	drop(st, it->id);
+	return 0;
+}
+
 int state_close(struct state *st, unsigned id, struct acts *out) {
 	struct item *it = find_src(st, ORIGIN_DBUS, id);
 	if (!it)
@@ -149,9 +298,12 @@ void state_attend(struct state *st, struct acts *out) {
 		return;
 	if (a == ATTEND_FOCUS) {
 		st->focus = id;
+		settle(st);
 		push(out, ACT_FOCUS, NULL, 0, NULL);
 		return;
 	}
+	if (it->origin == ORIGIN_ASK)
+		push(out, ACT_ASK_CANCEL, it, 0, NULL);
 	if (it->origin == ORIGIN_DBUS)
 		push(out, ACT_DBUS_CLOSED, it, DBUS_DISMISSED, NULL);
 	drop(st, id);
@@ -161,7 +313,12 @@ int state_answer(struct state *st, int n, struct acts *out) {
 	struct item *it = st->focus ? find(st, st->focus) : NULL;
 	if (!it || st->locked || n < 1 || n > it->noptions)
 		return -1;
-	if (it->origin == ORIGIN_NETWORKD) {
+	if (it->origin == ORIGIN_ASK) {
+		if (it->ask.answer != ANSWER_OPTIONS)
+			return -1;
+		push(out, n == 1 ? ACT_ASK_ANSWER : ACT_ASK_CANCEL, it, 0,
+		     n == 1 ? it->key[0] : NULL);
+	} else if (it->origin == ORIGIN_NETWORKD) {
 		push(out, ACT_NETD_REPLY, it, 0, it->key[n - 1]);
 	} else {
 		push(out, ACT_DBUS_ACTION, it, 0, it->key[n - 1]);
@@ -181,20 +338,32 @@ int state_click(struct state *st, unsigned id, int n, struct acts *out) {
 		st->focus = was;
 		return -1;
 	}
+	settle(st);
 	return 0;
 }
 
 void state_escape(struct state *st, struct acts *out) {
+	struct item *it = st->focus ? find(st, st->focus) : NULL;
 	if (!st->focus)
 		return;
+	if (it && it->origin == ORIGIN_ASK) {
+		push(out, ACT_ASK_CANCEL, it, 0, NULL);
+		push(out, ACT_UNFOCUS, NULL, 0, NULL);
+		drop(st, it->id);
+		return;
+	}
 	st->focus = 0;
+	settle(st);
 	push(out, ACT_UNFOCUS, NULL, 0, NULL);
 }
 
 void state_lock(struct state *st, int locked, int64_t now, struct acts *out) {
 	st->locked = locked;
-	if (locked)
-		state_escape(st, out);
+	if (locked && st->focus) {
+		st->focus = 0;
+		push(out, ACT_UNFOCUS, NULL, 0, NULL);
+	}
+	settle(st);
 	queue_shown(&st->queue, locked, now);
 }
 

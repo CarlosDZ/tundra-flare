@@ -19,5 +19,16 @@ int main(void) {
 	CHECK(parse(version) == CLI_VERSION && parse(help) == CLI_HELP,
 	      "--version and -h");
 	CHECK(parse(extra) == CLI_USAGE, "anything else is a usage error");
+	char *asked[] = {"tundra-askpass", "[sudo] password for u: ", NULL};
+	char *bare[] = {"tundra-askpass", NULL};
+	char *two[] = {"tundra-askpass", "a", "b", NULL};
+	char *aversion[] = {"tundra-askpass", "--version", NULL};
+	CHECK(cli_askpass(count(asked), asked) == CLI_RUN,
+	      "tundra-askpass runs with what it asks for");
+	CHECK(cli_askpass(count(aversion), aversion) == CLI_VERSION,
+	      "and has --version");
+	CHECK(cli_askpass(count(bare), bare) == CLI_USAGE &&
+	          cli_askpass(count(two), two) == CLI_USAGE,
+	      "and needs one argument");
 	return test_summary();
 }

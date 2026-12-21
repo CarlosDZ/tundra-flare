@@ -10,7 +10,7 @@
 
 struct notice {
 	unsigned id;
-	int urgent, weight, noptions, locked;
+	int top, urgent, weight, noptions, locked;
 	int64_t life_ms, expires;
 	uint64_t seq;
 	char color[POLICY_NAME_MAX];

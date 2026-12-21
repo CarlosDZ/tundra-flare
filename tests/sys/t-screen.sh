@@ -32,6 +32,7 @@ export XDG_RUNTIME_DIR=$WORK HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config
 export WAYLAND_DISPLAY=wayland-0 WLR_BACKENDS=headless WLR_RENDERER=pixman
 export WLR_LIBINPUT_NO_DEVICES=1
 export FLARE_NETD=$WORK/network.socket FLARE_POLICY=$WORK/policy
+export FLARE_ASKPASS=$WORK/tundra-flare.socket
 mkdir -p "$XDG_CONFIG_HOME/tundra"
 printf 'ui = /usr/share/fonts/TTF/DejaVuSansMono.ttf\n' >"$XDG_CONFIG_HOME/tundra/fonts"
 printf 'dbus {\n\tlife = 2\n}\n\nnetworkd {\n\tcolors = warn alert\n\tlife = attended\n\toptions = yes\n}\n' >"$FLARE_POLICY"

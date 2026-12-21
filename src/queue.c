@@ -81,6 +81,8 @@ const struct notice *queue_find(const struct queue *q, unsigned id) {
 }
 
 static int before(const struct notice *a, const struct notice *b) {
+	if (a->top != b->top)
+		return a->top;
 	if (a->urgent != b->urgent)
 		return a->urgent;
 	if (a->urgent && a->weight != b->weight)

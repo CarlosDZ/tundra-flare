@@ -1,7 +1,9 @@
 #include <sys/socket.h>
 
+#include "chain.c"
 #include "compositor.c"
 #include "peer.c"
+#include "proc.c"
 #include "test.h"
 
 static const char status[] = "Name:\ttundra-icegate\n"
@@ -117,7 +119,8 @@ static void inspect(void) {
 	self[n > 0 ? n : 0] = '\0';
 	snprintf(path, sizeof(path), "/proc/%d", (int)getppid());
 	int dir = open(path, O_RDONLY | O_DIRECTORY);
-	int read_up = dir >= 0 && slurp(dir, "status", text, sizeof(text)) == 0 &&
+	int read_up = dir >= 0 &&
+	              proc_slurp(dir, "status", text, sizeof(text)) == 0 &&
 	              peer_status(text, &up) == 0;
 	if (dir >= 0)
 		close(dir);

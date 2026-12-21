@@ -1,9 +1,10 @@
 # tundra-flare
 
 The alerts and notifications of Tundra OS (ADR-037): those of the daemons, from
-their sockets, and those of programs, over D-Bus. borealis starts it and lets
-it alone draw above everything; it never takes the keyboard by itself. Where
-the notices go is up to borealis: under its header, their right edge with the
+their sockets, and those of programs, over D-Bus; and the window that asks for
+credentials (ADR-061), for `tundra-askpass`. borealis starts it and lets it
+alone draw above everything; it never takes the keyboard by itself. Where the
+notices go is up to borealis: under its header, their right edge with the
 header's, on the screen that has the focus.
 
 ## Usage
@@ -11,6 +12,8 @@ header's, on the screen that has the focus.
 ```
 tundra-flare
 tundra-flare --version
+tundra-askpass prompt
+tundra-askpass --version
 ```
 
 borealis starts it when the session starts and again if it dies. It reads the
@@ -31,6 +34,35 @@ urgency critical is urgent, with the weight `critical`; programs of Tundra ask
 for a weight with the hint `x-tundra-weight` and a color with `x-tundra-color`.
 A critical one may ask for less than `critical`, never for more: it stays
 urgent, after the alerts of the daemons.
+
+## Credentials
+
+`tundra-askpass` is what `sudo -A` and ssh run to ask for a password
+(`SUDO_ASKPASS`, `SSH_ASKPASS`). It does not draw: it asks flare on
+`/run/user/<uid>/tundra-flare.socket`, writes what comes back and ends. flare
+listens there for its user alone, and shows a card of credentials before every
+notice. What the card asks is told by the chain of processes the kernel shows
+above `tundra-askpass`, not by what the program says:
+
+| Who runs tundra-askpass | The card |
+|-------------------------|----------|
+| sudo | Confirm as root, or as the user of `-u`; its command, and the program that ran sudo |
+| ssh | The passphrase of the key it names, the password of an account, the PIN of a security key, or a new server with its fingerprint and the options yes and no; its command, and the program that ran ssh |
+| Any other | What it says it asks, declared by that program |
+
+The card of sudo, and of a key or an account of ssh, says which attempt it is:
+`attempt 2 of 3`. With `SSH_ASKPASS_PROMPT=confirm` it has the options yes and
+no; with `none`, it only informs. It hides over the lock. Super + A takes the
+keyboard to it, and then:
+
+| Key | Does |
+|-----|------|
+| Enter | Gives what was typed |
+| Backspace | Takes back the last character |
+| Esc | Cancels: sudo or ssh fail as with a no |
+
+What is typed is kept in one buffer of flare and one of `tundra-askpass`, and
+wiped as soon as it is given.
 
 ## Look
 
@@ -93,16 +125,19 @@ runs only if the other end of its inherited `WAYLAND_SOCKET` is the
 `/usr/bin/tundra-borealis` that tundra-icegate started for the session. Once
 started, seccomp kills it on running a program, tracing another, mounting and
 the like, and refuses any socket but `AF_UNIX` and executable memory.
+`tundra-askpass` is a plain program of the user.
 
 ## Exit status
 
 `0` on success, `1` when it cannot run or its compositor is refused, and `2` on
-invalid usage.
+invalid usage. `tundra-askpass` ends with `0` when it writes the answer, `1`
+when it is cancelled or flare does not answer, and `2` on invalid usage.
 
 ## Tests
 
 `make check-unit` builds and runs the unit tests with ASan and UBSan.
 `make check` adds the program with a fake tundra-networkd and a D-Bus of its
-own, and, with a test build of tundra-borealis next to it, the notices drawn
-and the compositors refused.
+own; `tundra-askpass` by hand and from ssh, against a `sshd -i` of the test;
+with a test build of tundra-borealis next to it, the notices drawn and the
+compositors refused; and with one of tundra-sudo, `sudo -A`, as root.
 

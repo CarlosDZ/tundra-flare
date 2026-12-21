@@ -404,6 +404,22 @@ static void kb_leave(void *d, struct wl_keyboard *k, uint32_t serial,
 	(void)d, (void)k, (void)serial, (void)sf;
 }
 
+static void typed(xkb_keysym_t sym, xkb_keycode_t code, struct acts *acts) {
+	char text[8];
+	if (sym == XKB_KEY_Escape)
+		state_escape(s.st, acts);
+	else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)
+		state_enter(s.st, acts);
+	else if (sym == XKB_KEY_BackSpace)
+		state_erase(s.st);
+	else {
+		int n = xkb_state_key_get_utf8(s.xs, code, text, sizeof(text));
+		if (n > 0 && (size_t)n < sizeof(text))
+			state_type(s.st, text, (size_t)n);
+		explicit_bzero(text, sizeof(text));
+	}
+}
+
 static void kb_key(void *d, struct wl_keyboard *k, uint32_t serial,
                    uint32_t time, uint32_t key, uint32_t state) {
 	(void)d, (void)k, (void)serial, (void)time;
@@ -411,6 +427,11 @@ static void kb_key(void *d, struct wl_keyboard *k, uint32_t serial,
 		return;
 	xkb_keysym_t sym = xkb_state_key_get_one_sym(s.xs, key + 8);
 	struct acts acts = {.n = 0};
+	if (state_typing(s.st)) {
+		typed(sym, key + 8, &acts);
+		s.apply(&acts);
+		return;
+	}
 	if (sym == XKB_KEY_Escape)
 		state_escape(s.st, &acts);
 	else if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9)

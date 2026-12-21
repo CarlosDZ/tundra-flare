@@ -33,6 +33,7 @@ TOA = $(TEST_ENV) $(abspath $(TOA_DEV))/build/toa
 endif
 
 TARGET = tundra-flare
+ASKPASS = tundra-askpass
 
 BUILD = build
 PROTO = $(BUILD)/protocols
@@ -49,11 +50,14 @@ PROTO_OBJS = $(PROTO_SRCS:.c=.o)
 SRCS = $(wildcard src/*.c)
 HDRS = $(wildcard src/*.h)
 OBJS = $(SRCS:src/%.c=$(BUILD)/%.o)
-DEPS = $(OBJS:.o=.d)
+ASKPASS_SRCS = $(wildcard askpass/*.c)
+ASKPASS_OBJS = $(ASKPASS_SRCS:askpass/%.c=$(BUILD)/askpass/%.o) \
+               $(BUILD)/cli.o $(BUILD)/wire.o
+DEPS = $(OBJS:.o=.d) $(ASKPASS_SRCS:askpass/%.c=$(BUILD)/askpass/%.d)
 
 ART = $(patsubst data/art/%.toas,$(BUILD)/art/%.toa,$(wildcard data/art/*.toas))
 
-all: $(TARGET) $(ART)
+all: $(TARGET) $(ASKPASS) $(ART)
 
 $(BUILD)/art/%.toa: data/art/%.toas
 	@mkdir -p $(dir $@)
@@ -61,6 +65,9 @@ $(BUILD)/art/%.toa: data/art/%.toas
 
 $(TARGET): $(OBJS) $(PROTO_OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(TUNDRA_LIBS)
+
+$(ASKPASS): $(ASKPASS_OBJS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
 
 $(PROTO)/%-client-protocol.h: protocols/%.xml
 	@mkdir -p $(dir $@)
@@ -94,12 +101,17 @@ $(BUILD)/%.o: src/%.c
 	$(CC) $(TUNDRA_STD) $(CPPFLAGS) $(CFLAGS) $(TUNDRA_INC) $(TUNDRA_DEFS) \
 		-MMD -MP -c $< -o $@
 
+$(BUILD)/askpass/%.o: askpass/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(TUNDRA_STD) $(CPPFLAGS) $(CFLAGS) -Isrc $(TUNDRA_DEFS) \
+		-MMD -MP -c $< -o $@
+
 -include $(DEPS)
 
-$(OBJS): Makefile metapkg | $(PROTO_HDRS)
+$(OBJS) $(ASKPASS_OBJS): Makefile metapkg | $(PROTO_HDRS)
 
 clean:
-	rm -rf $(BUILD) $(TARGET)
+	rm -rf $(BUILD) $(TARGET) $(ASKPASS)
 
 TEST_BUILD = $(BUILD)/test
 UNIT_FLAGS = -g -fsanitize=address,undefined -fno-omit-frame-pointer
@@ -125,17 +137,28 @@ check-unit: $(UNIT_TESTS)
 
 BOREALIS_DEV ?= $(wildcard ../tundra-borealis)
 TEST_FLARE = $(TEST_BUILD)/tundra-flare
+TEST_ASKPASS = $(TEST_BUILD)/tundra-askpass
+SUDO_DEV ?= $(wildcard ../tundra-sudo)
 
 $(TEST_FLARE): $(SRCS) $(HDRS) $(PROTO_HDRS) $(PROTO_SRCS)
 	@mkdir -p $(dir $@)
 	$(CC) $(TUNDRA_STD) $(CFLAGS) $(UNIT_FLAGS) $(TUNDRA_INC) $(TUNDRA_DEFS) \
 		-DFLARE_TEST -o $@ $(SRCS) $(PROTO_SRCS) $(TUNDRA_LIBS) $(TEST_RPATH)
 
-check: check-unit all $(TEST_FLARE)
+$(TEST_ASKPASS): $(ASKPASS_SRCS) src/cli.c src/wire.c $(HDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(TUNDRA_STD) $(CFLAGS) $(UNIT_FLAGS) -Isrc $(TUNDRA_DEFS) \
+		-DFLARE_TEST -o $@ $(ASKPASS_SRCS) src/cli.c src/wire.c
+
+check: check-unit all $(TEST_FLARE) $(TEST_ASKPASS)
 	@$(TEST_ENV) ./$(TARGET) --version | grep -qx "tundra-flare $(VERSION)" && \
 		echo "ok - tundra-flare --version" || \
 		{ echo "not ok - tundra-flare --version"; exit 1; }
-	@$(TEST_ENV) BOREALIS_DEV=$(abspath $(BOREALIS_DEV)) sh tests/sys/run.sh
+	@./$(ASKPASS) --version | grep -qx "tundra-askpass $(VERSION)" && \
+		echo "ok - tundra-askpass --version" || \
+		{ echo "not ok - tundra-askpass --version"; exit 1; }
+	@$(TEST_ENV) BOREALIS_DEV=$(abspath $(BOREALIS_DEV)) \
+		SUDO_DEV=$(abspath $(SUDO_DEV)) sh tests/sys/run.sh
 
 .PHONY: all install uninstall clean check check-unit
 
@@ -144,8 +167,9 @@ DESTDIR ?=
 
 SYSCONFDIR ?= /etc
 
-install: $(TARGET) $(ART)
+install: $(TARGET) $(ASKPASS) $(ART)
 	install -Dm755 $(TARGET) $(DESTDIR)$(PREFIX)/bin/$(TARGET)
+	install -Dm755 $(ASKPASS) $(DESTDIR)$(PREFIX)/bin/$(ASKPASS)
 	for f in $(ART); do \
 		install -Dm644 $$f $(DESTDIR)$(PREFIX)/share/tundra/flare/art/$${f#$(BUILD)/art/} || exit 1; \
 	done
@@ -155,6 +179,7 @@ install: $(TARGET) $(ART)
 
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/$(TARGET)
+	rm -f $(DESTDIR)$(PREFIX)/bin/$(ASKPASS)
 	rm -f $(DESTDIR)$(PREFIX)/share/licenses/$(TARGET)/LICENSE
 	rm -f $(DESTDIR)$(PREFIX)/share/tundra/flare/art/answers.toa
 

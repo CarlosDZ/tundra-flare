@@ -26,6 +26,7 @@ waits() {
 
 WORK=$(mktemp -d /tmp/flare-test.XXXXXX)
 export FLARE_NETD=$WORK/network.socket FLARE_POLICY=$WORK/policy FLARE_HEADLESS=1
+export FLARE_ASKPASS=$WORK/tundra-flare.socket
 cat >"$FLARE_POLICY" <<EOP
 dbus {
 	colors = accent warn

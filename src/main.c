@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "alerts.h"
+#include "asks.h"
 #include "cli.h"
 #include "compositor.h"
 #include "netd.h"
@@ -21,11 +22,14 @@
 #define NETD_PATH "/run/tundra/network.socket"
 #define BOREALIS_PATH "/usr/bin/tundra-borealis"
 #define SESSION_NAME "tundra-icegate"
+#define ASKPASS_PATH "/usr/bin/tundra-askpass"
+#define ASKS_NAME "tundra-flare.socket"
 #define FILE_MAX (1 << 16)
 
 static struct {
 	struct state st;
 	struct netd netd;
+	struct asks asks;
 	struct notify *notify;
 	int headless, dirty;
 } f;
@@ -101,11 +105,35 @@ static void on_line(void *data, const char *line) {
 	f.dirty = 1;
 }
 
+static void on_ask(void *data, unsigned client, const struct ask *a) {
+	(void)data;
+	if (!state_ask(&f.st, client, a))
+		asks_answer(&f.asks, client, NULL, 0);
+	f.dirty = 1;
+}
+
+static void apply(const struct acts *acts);
+
+static void on_gone(void *data, unsigned client) {
+	struct acts acts = {.n = 0};
+	(void)data;
+	state_ask_gone(&f.st, client, &acts);
+	apply(&acts);
+	f.dirty = 1;
+}
+
 static void apply(const struct acts *acts) {
 	for (int i = 0; i < acts->n; i++) {
 		const struct act *a = &acts->a[i];
 		if (a->kind == ACT_NETD_REPLY)
 			netd_reply(&f.netd, a->src, a->key);
+		else if (a->kind == ACT_ASK_SECRET) {
+			asks_answer(&f.asks, a->src, f.st.field.text, f.st.field.len);
+			field_wipe(&f.st.field);
+		} else if (a->kind == ACT_ASK_ANSWER)
+			asks_answer(&f.asks, a->src, a->key, strlen(a->key));
+		else if (a->kind == ACT_ASK_CANCEL)
+			asks_answer(&f.asks, a->src, NULL, 0);
 		else if (a->kind == ACT_DBUS_CLOSED || a->kind == ACT_DBUS_ACTION) {
 			if (f.notify)
 				notify_emit(f.notify, a);
@@ -124,6 +152,16 @@ static void show(void) {
 	for (int i = 0; i < n; i++) {
 		const struct item *it = state_item(&f.st, ids[i]);
 		const struct notice *q = queue_find(&f.st.queue, ids[i]);
+		if (it->origin == ORIGIN_ASK) {
+			const struct ask *a = &it->ask;
+			printf("ask %u %s %s %d/%d %s|%s|%s|%s\n", it->id,
+			       chain_kind(a->kind), a->who, a->attempt, a->attempts,
+			       a->what, a->detail, a->order,
+			       a->answer == ANSWER_FIELD     ? "field"
+			       : a->answer == ANSWER_OPTIONS ? "yes,no"
+			                                     : "none");
+			continue;
+		}
 		printf("notice %u %s %d %s %s|%s|", it->id,
 		       it->origin == ORIGIN_NETWORKD ? "networkd" : "dbus", q->weight,
 		       q->color, it->title, it->body);
@@ -143,6 +181,12 @@ static void command(const char *line) {
 		state_answer(&f.st, n, &acts);
 	else if (!strcmp(line, "escape"))
 		state_escape(&f.st, &acts);
+	else if (!strncmp(line, "type ", 5))
+		state_type(&f.st, line + 5, strlen(line + 5));
+	else if (!strcmp(line, "erase"))
+		state_erase(&f.st);
+	else if (!strcmp(line, "enter"))
+		state_enter(&f.st, &acts);
 	else if (!strcmp(line, "lock") || !strcmp(line, "unlock"))
 		state_lock(&f.st, line[0] == 'l', now_ms(), &acts);
 	apply(&acts);
@@ -173,8 +217,18 @@ static int sooner(int a, int b) {
 	return a < 0 ? b : b < 0 ? a : a < b ? a : b;
 }
 
+static void open_asks(void) {
+	char path[sizeof(f.asks.path)];
+	snprintf(path, sizeof(path), "/run/user/%u/%s", (unsigned)getuid(),
+	         ASKS_NAME);
+	if (asks_open(&f.asks, setting("FLARE_ASKPASS", path),
+	              setting("FLARE_ASKPASS_EXE", ASKPASS_PATH)) < 0)
+		fprintf(stderr, "tundra-flare: no credentials window\n");
+}
+
 static int run(void) {
 	struct policy p;
+	struct asks_events ev = {on_ask, on_gone, NULL};
 	int wl = -1;
 #ifdef FLARE_TEST
 	f.headless = getenv("FLARE_HEADLESS") != NULL;
@@ -188,6 +242,7 @@ static int run(void) {
 	netd_init(&f.netd, setting("FLARE_NETD", NETD_PATH));
 	netd_connect(&f.netd, now_ms());
 	f.notify = notify_open(&f.st, changed, NULL);
+	open_asks();
 	if (sandbox_enter() < 0) {
 		fprintf(stderr, "tundra-flare: cannot confine itself\n");
 		return 1;
@@ -227,10 +282,12 @@ static int run(void) {
 			wait = sooner(wait, screen_wait_ms());
 		if (!f.headless && screen_prepare() < 0)
 			break;
-		struct pollfd pf[3] = {{f.netd.fd, POLLIN, 0},
-		                       {f.notify ? notify_fd(f.notify) : -1, POLLIN, 0},
-		                       {f.headless ? 0 : screen_fd(), POLLIN, 0}};
-		int r = poll(pf, 3, wait);
+		struct pollfd pf[3 + ASKS_FDS] = {
+		    {f.netd.fd, POLLIN, 0},
+		    {f.notify ? notify_fd(f.notify) : -1, POLLIN, 0},
+		    {f.headless ? 0 : screen_fd(), POLLIN, 0}};
+		asks_poll(&f.asks, pf + 3);
+		int r = poll(pf, 3 + ASKS_FDS, wait);
 		if (r < 0 && errno != EINTR)
 			break;
 		if (!f.headless &&
@@ -240,12 +297,15 @@ static int run(void) {
 			netd_read(&f.netd, now_ms(), on_line, NULL);
 		if (f.notify)
 			notify_process(f.notify);
+		if (r > 0)
+			asks_process(&f.asks, pf + 3, &ev);
 		if (f.headless && pf[2].revents && read_commands() < 0)
 			break;
 		if (!f.headless && r == 0)
 			screen_tick();
 	}
 	netd_close(&f.netd);
+	asks_close(&f.asks);
 	notify_free(f.notify);
 	if (!f.headless)
 		screen_close();

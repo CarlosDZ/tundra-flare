@@ -1,4 +1,5 @@
 #include "alerts.c"
+#include "field.c"
 #include "policy.c"
 #include "queue.c"
 #include "state.c"
@@ -19,6 +20,144 @@ static int reason(int r) {
 		if (acts.a[i].kind == ACT_DBUS_CLOSED && acts.a[i].reason == r)
 			return 1;
 	return 0;
+}
+
+static struct ask root(pid_t asker) {
+	struct ask a;
+	memset(&a, 0, sizeof(a));
+	a.kind = ASK_ROOT;
+	a.answer = ANSWER_FIELD;
+	snprintf(a.what, sizeof(a.what), "root");
+	snprintf(a.who, sizeof(a.who), "icelink");
+	snprintf(a.order, sizeof(a.order), "icelink rule add allow tcp 22");
+	a.asker = asker;
+	a.asker_start = 77;
+	a.attempts = 3;
+	return a;
+}
+
+static const struct act *act_of(enum act_kind k) {
+	for (int i = 0; i < acts.n; i++)
+		if (acts.a[i].kind == k)
+			return &acts.a[i];
+	return NULL;
+}
+
+static void asks(void) {
+	struct policy p;
+	struct alert_msg m;
+	unsigned ids[QUEUE_MAX];
+	policy_default(&p);
+	state_init(&st, &p);
+	alerts_line("ALERT 7 casa alert 111/8 stop by tundra-blueice-arp on enp8s0 "
+	            "ts 1.0 reply force,disconnect info case D -- gateway",
+	            &m);
+	state_alert(&st, &m);
+	struct ask r = root(500);
+	unsigned id = state_ask(&st, 31, &r);
+	const struct item *it = state_item(&st, id);
+	CHECK(id && it->origin == ORIGIN_ASK && it->src == 31 &&
+	          it->ask.attempt == 1 && !it->noptions,
+	      "a card of credentials, at its first attempt and with a field");
+	CHECK(!strcmp(it->title, "confirm as root") &&
+	          !strcmp(it->body, "icelink: icelink rule add allow tcp 22 "
+	                            "\xc2\xb7 attempt 1 of 3"),
+	      "saying what, who, the order and the attempt");
+	CHECK(state_visible(&st, ids) == 2 && ids[0] == id,
+	      "before even the urgent alerts");
+	CHECK(state_type(&st, "x", 1) < 0 && !state_typing(&st),
+	      "nothing is typed while it waits for Super + A");
+	acts.n = 0;
+	state_attend(&st, &acts);
+	CHECK(st.focus == id && has(ACT_FOCUS, NULL) && state_typing(&st),
+	      "Super + A takes the keyboard to it");
+	CHECK(state_answer(&st, 1, &acts) < 0, "where digits are no answers");
+	CHECK(state_type(&st, "hunter", 6) == 0 && state_type(&st, "22", 2) == 0 &&
+	          state_erase(&st) == 0 && !strcmp(st.field.text, "hunter2"),
+	      "what is typed goes to its field");
+	acts.n = 0;
+	CHECK(state_enter(&st, &acts) == 0 && act_of(ACT_ASK_SECRET) &&
+	          act_of(ACT_ASK_SECRET)->src == 31 && has(ACT_UNFOCUS, NULL) &&
+	          !state_item(&st, id) && !st.focus,
+	      "Enter delivers it to its client, and the card goes");
+	CHECK(!strcmp(st.field.text, "hunter2") && !st.field.owner,
+	      "the field is left for the delivery alone");
+	field_wipe(&st.field);
+
+	id = state_ask(&st, 32, &r);
+	CHECK(state_item(&st, id)->ask.attempt == 2 &&
+	          strstr(state_item(&st, id)->body, "attempt 2 of 3"),
+	      "the same sudo asking again is the second attempt");
+	struct ask other = root(501);
+	unsigned id2 = state_ask(&st, 33, &other);
+	CHECK(state_item(&st, id2)->ask.attempt == 1, "another sudo, its first");
+	acts.n = 0;
+	state_ask_gone(&st, 33, &acts);
+	CHECK(!state_item(&st, id2), "a client that goes takes its card");
+	state_attend(&st, &acts);
+	state_type(&st, "abc", 3);
+	acts.n = 0;
+	state_escape(&st, &acts);
+	CHECK(act_of(ACT_ASK_CANCEL) && act_of(ACT_ASK_CANCEL)->src == 32 &&
+	          !state_item(&st, id) && !st.field.len && !st.field.text[0],
+	      "Esc cancels it, and what was typed is wiped");
+
+	id = state_ask(&st, 34, &r);
+	state_attend(&st, &acts);
+	state_type(&st, "abc", 3);
+	acts.n = 0;
+	state_lock(&st, 1, 0, &acts);
+	CHECK(!act_of(ACT_ASK_CANCEL) && has(ACT_UNFOCUS, NULL) && !st.field.len &&
+	          state_item(&st, id) && state_visible(&st, ids) == 1 &&
+	          ids[0] != id,
+	      "the lock hides it without cancelling, and wipes the field");
+	acts.n = 0;
+	state_attend(&st, &acts);
+	CHECK(!st.focus, "nor is it attended over the lock");
+	state_lock(&st, 0, 0, &acts);
+	CHECK(state_visible(&st, ids) == 2 && ids[0] == id, "it is back unlocked");
+	state_attend(&st, &acts);
+	state_type(&st, "abc", 3);
+	acts.n = 0;
+	state_ask_gone(&st, 34, &acts);
+	CHECK(!st.field.len && has(ACT_UNFOCUS, NULL),
+	      "its client going wipes the field too");
+
+	struct ask host;
+	memset(&host, 0, sizeof(host));
+	host.kind = ASK_HOST;
+	host.answer = ANSWER_OPTIONS;
+	snprintf(host.what, sizeof(host.what), "localhost (::1)");
+	snprintf(host.detail, sizeof(host.detail), "ED25519 SHA256:x");
+	snprintf(host.who, sizeof(host.who), "git");
+	id = state_ask(&st, 40, &host);
+	it = state_item(&st, id);
+	CHECK(it->noptions == 2 && !strcmp(it->label[0], "yes") &&
+	          !strcmp(it->label[1], "no") && !it->ask.attempt &&
+	          !strcmp(it->title, "a new server: localhost (::1)"),
+	      "a new server has its options, and no attempts");
+	state_attend(&st, &acts);
+	CHECK(state_type(&st, "y", 1) < 0, "and no field");
+	acts.n = 0;
+	CHECK(state_answer(&st, 1, &acts) == 0 && has(ACT_ASK_ANSWER, "yes") &&
+	          act_of(ACT_ASK_ANSWER)->src == 40,
+	      "1 answers yes");
+	id = state_ask(&st, 41, &host);
+	acts.n = 0;
+	CHECK(state_click(&st, id, 2, &acts) == 0 && act_of(ACT_ASK_CANCEL) &&
+	          !act_of(ACT_ASK_ANSWER),
+	      "and 2, or its click, says no");
+
+	host.kind = ASK_DECLARED;
+	host.answer = ANSWER_NONE;
+	snprintf(host.who, sizeof(host.who), "ssh");
+	id = state_ask(&st, 42, &host);
+	CHECK(!strcmp(state_item(&st, id)->title, "declared by ssh"),
+	      "what an unknown program asks says who declares it");
+	acts.n = 0;
+	state_attend(&st, &acts);
+	CHECK(!state_item(&st, id) && act_of(ACT_ASK_CANCEL),
+	      "a notice of ssh is closed with Super + A");
 }
 
 int main(void) {
@@ -129,5 +268,6 @@ int main(void) {
 	          state_click(&st, k, 1, &acts) == 0 &&
 	          has(ACT_DBUS_ACTION, "yes") && !st.nitems,
 	      "a click on an option answers it, without Super + A");
+	asks();
 	return test_summary();
 }
