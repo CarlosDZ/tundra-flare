@@ -28,9 +28,13 @@ struct link {
 
 struct chain {
 	uid_t self;
-	int askpass, coolbox;
+	int askpass, coolbox, borealis;
 	int n;
 	struct link l[CHAIN_MAX];
+};
+
+struct chain_exes {
+	const char *askpass, *coolbox, *borealis;
 };
 
 enum ask_kind {
@@ -42,6 +46,7 @@ enum ask_kind {
 	ASK_DECLARED,
 	ASK_BRANCH,
 	ASK_BRANCH_PIN,
+	ASK_PREVIOUS,
 	ASK_RECOVERY,
 	ASK_USB
 };
@@ -60,6 +65,9 @@ struct ask {
 	unsigned long long asker_start;
 	pid_t pids[CHAIN_MAX];
 	int npids;
+	pid_t behalf;
+	unsigned long long behalf_start;
+	int picked;
 	int attempt, attempts;
 	unsigned marks;
 };
@@ -70,7 +78,9 @@ int chain_sudo(const char *args, size_t len, int cut, char *user, size_t usize,
                char *order, size_t osize);
 int chain_ssh(const char *prompt, struct ask *a);
 int chain_coolbox(const struct wire_ask *w, struct ask *a);
-int chain_ask(const struct chain *c, const struct wire_ask *w, struct ask *a);
+pid_t chain_for(const struct wire_ask *w);
+int chain_ask(const struct chain *c, const struct chain *behalf,
+              const struct wire_ask *w, struct ask *a);
 const char *chain_kind(enum ask_kind k);
 
 #endif

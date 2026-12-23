@@ -340,6 +340,7 @@ static const struct {
 } coolbox_asks[] = {
     {"branch", ASK_BRANCH, ANSWER_FIELD, INPUT_TEXT, 1},
     {"pin", ASK_BRANCH_PIN, ANSWER_FIELD, INPUT_DIGITS, 1},
+    {"previous", ASK_PREVIOUS, ANSWER_FIELD, INPUT_TEXT, 1},
     {"recovery", ASK_RECOVERY, ANSWER_FIELD, INPUT_WORDS, 0},
     {"usb", ASK_USB, ANSWER_WAIT, INPUT_TEXT, 0},
 };
@@ -365,6 +366,33 @@ static int tries(const char *s, size_t n, struct ask *a) {
 	return 0;
 }
 
+static size_t behalf_line(const char *p, size_t n, pid_t *pid) {
+	const char *nl = memrchr(p, '\n', n);
+	size_t at = nl ? (size_t)(nl - p) : n, k = n - at;
+	long long v = 0;
+	*pid = 0;
+	if (!nl || k < 6 || k > 15 || memcmp(nl + 1, "for ", 4) || nl[5] == '0')
+		return n;
+	for (size_t i = 5; i < k; i++) {
+		if (nl[i] < '0' || nl[i] > '9')
+			return n;
+		v = v * 10 + nl[i] - '0';
+	}
+	if (v > INT_MAX)
+		return n;
+	*pid = (pid_t)v;
+	return at;
+}
+
+pid_t chain_for(const struct wire_ask *w) {
+	size_t n = strlen(w->prompt);
+	pid_t pid;
+	if (n && w->prompt[n - 1] == '\n')
+		n--;
+	behalf_line(w->prompt, n, &pid);
+	return pid;
+}
+
 int chain_coolbox(const struct wire_ask *w, struct ask *a) {
 	size_t i = 0, n = strlen(w->prompt),
 	       kinds = sizeof(coolbox_asks) / sizeof(coolbox_asks[0]);
@@ -375,6 +403,7 @@ int chain_coolbox(const struct wire_ask *w, struct ask *a) {
 		return -1;
 	if (n && p[n - 1] == '\n')
 		n--;
+	n = behalf_line(p, n, &a->behalf);
 	const char *nl = memchr(p, '\n', n);
 	size_t branch = nl ? (size_t)(nl - p) : n;
 	if (!branch || (nl != NULL) != coolbox_asks[i].tries ||
@@ -420,18 +449,31 @@ static void safe_all(struct ask *a) {
 	           safe(a->who, sizeof(a->who)) | safe(a->order, sizeof(a->order));
 }
 
-static int ask_of(const struct chain *c, const struct wire_ask *w,
-                  struct ask *a);
+static int ask_of(const struct chain *c, const struct chain *behalf,
+                  const struct wire_ask *w, struct ask *a);
 
-int chain_ask(const struct chain *c, const struct wire_ask *w, struct ask *a) {
-	if (ask_of(c, w, a) < 0)
+int chain_ask(const struct chain *c, const struct chain *behalf,
+              const struct wire_ask *w, struct ask *a) {
+	if (ask_of(c, behalf, w, a) < 0)
 		return -1;
 	safe_all(a);
 	return 0;
 }
 
-static int ask_of(const struct chain *c, const struct wire_ask *w,
-                  struct ask *a) {
+static void for_whom(const struct chain *behalf, struct ask *a) {
+	if (!behalf || !behalf->n || behalf->l[0].pid != a->behalf) {
+		a->behalf = 0;
+		return;
+	}
+	const struct link *l = &behalf->l[0];
+	a->behalf_start = l->start;
+	for (int i = 0; i < behalf->n; i++)
+		a->pids[a->npids++] = behalf->l[i].pid;
+	chain_join(l->cmdline, l->cmdlen, l->cmdcut, a->order, sizeof(a->order));
+}
+
+static int ask_of(const struct chain *c, const struct chain *behalf,
+                  const struct wire_ask *w, struct ask *a) {
 	memset(a, 0, sizeof(*a));
 	if (c->n < 1)
 		return -1;
@@ -440,12 +482,15 @@ static int ask_of(const struct chain *c, const struct wire_ask *w,
 	const struct link *up = k + 1 < c->n ? &c->l[k + 1] : NULL;
 	a->asker = asker->pid;
 	a->asker_start = asker->start;
-	for (int i = 0; i < c->n; i++)
-		a->pids[a->npids++] = c->l[i].pid;
 	if (c->coolbox) {
 		snprintf(a->who, sizeof(a->who), "%s", ASK_COOLBOX);
-		return chain_coolbox(w, a);
+		if (chain_coolbox(w, a) < 0)
+			return -1;
+		for_whom(behalf, a);
+		return 0;
 	}
+	for (int i = 0; i < c->n; i++)
+		a->pids[a->npids++] = c->l[i].pid;
 	a->answer = !strcmp(w->hint, "none")      ? ANSWER_NONE
 	            : !strcmp(w->hint, "confirm") ? ANSWER_OPTIONS
 	                                          : ANSWER_FIELD;
@@ -496,6 +541,8 @@ const char *chain_kind(enum ask_kind k) {
 		return "branch";
 	case ASK_BRANCH_PIN:
 		return "branch-pin";
+	case ASK_PREVIOUS:
+		return "previous";
 	case ASK_RECOVERY:
 		return "recovery";
 	case ASK_USB:

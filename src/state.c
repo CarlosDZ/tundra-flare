@@ -234,6 +234,9 @@ static void ask_texts(struct item *it) {
 	case ASK_BRANCH_PIN:
 		snprintf(t, sizeof(t), "the PIN of branch %s", a->what);
 		break;
+	case ASK_PREVIOUS:
+		snprintf(t, sizeof(t), "the previous password of branch %s", a->what);
+		break;
 	case ASK_RECOVERY:
 		snprintf(t, sizeof(t), "the recovery code of branch %s", a->what);
 		break;
@@ -243,7 +246,10 @@ static void ask_texts(struct item *it) {
 	}
 	set(it->title, sizeof(it->title), t);
 	if (a->kind >= ASK_BRANCH) {
-		snprintf(t, sizeof(t), "%s%s", first, a->who);
+		snprintf(t, sizeof(t), "%s%s%s%s%s", first,
+		         a->kind == ASK_PREVIOUS ? "the login password has changed\n"
+		                                 : "",
+		         a->who, *a->order ? " for " : "", a->order);
 	} else if (a->kind == ASK_HOST) {
 		int type = (int)strcspn(a->detail, " ");
 		const char *print = a->detail[type] ? a->detail + type + 1 : "";
@@ -259,9 +265,11 @@ static void ask_texts(struct item *it) {
 void state_window(struct state *st, int pid) { st->window = pid > 0 ? pid : 0; }
 
 static int takes(const struct state *st, const struct ask *a) {
-	if (st->locked || st->focus || !st->window || a->answer == ANSWER_NONE)
+	if (st->locked || st->focus || a->answer == ANSWER_NONE)
 		return 0;
-	for (int i = 0; i < a->npids; i++)
+	if (a->picked)
+		return 1;
+	for (int i = 0; st->window && i < a->npids; i++)
 		if (a->pids[i] == st->window)
 			return 1;
 	return 0;

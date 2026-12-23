@@ -4,7 +4,7 @@
 
 #define ME 1000
 
-static struct chain c;
+static struct chain c, b;
 static struct ask a;
 
 static void hop(const char *comm, uid_t ruid, uid_t euid, const char *args,
@@ -34,12 +34,22 @@ static void start(int askpass) {
 		LINK("tundra-askpass", ME, ME, "/usr/bin/tundra-askpass\0prompt");
 }
 
-static int ask(const char *hint, const char *prompt) {
+static struct wire_ask wired(const char *hint, const char *prompt) {
 	struct wire_ask w;
 	memset(&w, 0, sizeof(w));
 	snprintf(w.hint, sizeof(w.hint), "%s", hint);
 	snprintf(w.prompt, sizeof(w.prompt), "%s", prompt);
-	return chain_ask(&c, &w, &a);
+	return w;
+}
+
+static int ask_for(const char *hint, const char *prompt,
+                   const struct chain *behalf) {
+	struct wire_ask w = wired(hint, prompt);
+	return chain_ask(&c, behalf, &w, &a);
+}
+
+static int ask(const char *hint, const char *prompt) {
+	return ask_for(hint, prompt, NULL);
 }
 
 static int sudo(const char *args, size_t len, const char *user,
@@ -269,6 +279,77 @@ static void cards(void) {
 	CHECK(ask("", "x") < 0, "and with no chain, nobody does");
 }
 
+static void behalf(void) {
+	static const struct {
+		const char *hint, *prompt;
+		int ok;
+		pid_t pid;
+		const char *what, *desc;
+	} rows[] = {
+	    {"branch", "devel\n1 3\nfor 4242", 1, 4242, "devel",
+	     "a last line says who coolbox asks for"},
+	    {"branch", "devel\n1 3\nfor 4242\n", 1, 4242, "devel",
+	     "with a new line at the end"},
+	    {"pin", "crypto\n2 3\nfor 7", 1, 7, "crypto", "for a PIN too"},
+	    {"recovery", "crypto\nfor 7", 1, 7, "crypto",
+	     "and for a code, with no attempt"},
+	    {"usb", "work\nfor 2147483647", 1, 2147483647, "work",
+	     "or a USB, up to the largest pid"},
+	    {"branch", "devel\nfor 7", 0, 0, NULL,
+	     "it does not stand for the attempt"},
+	    {"branch", "devel\nfor 7\n1 3", 0, 0, NULL, "it is the last line"},
+	    {"usb", "work\nfor 7\nfor 8", 0, 0, NULL, "and comes once"},
+	    {"branch", "devel\n1 3\nfor 0", 0, 0, NULL, "a pid is never 0"},
+	    {"branch", "devel\n1 3\nfor 042", 0, 0, NULL,
+	     "nor written with a zero"},
+	    {"branch", "devel\n1 3\nfor 2147483648", 0, 0, NULL,
+	     "nor past the largest"},
+	    {"branch", "devel\n1 3\nfor -7", 0, 0, NULL, "nor below 0"},
+	    {"branch", "devel\n1 3\nfor  7", 0, 0, NULL, "with one space"},
+	    {"branch", "devel\n1 3\nfor", 0, 0, NULL, "and a number"},
+	};
+	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+		start(0);
+		c.coolbox = 1;
+		LINK("coolbox", ME, ME, "/usr/bin/coolbox\0daemon");
+		struct wire_ask w = wired(rows[i].hint, rows[i].prompt);
+		int r = ask(rows[i].hint, rows[i].prompt);
+		CHECK(rows[i].ok ? r == 0 && chain_for(&w) == rows[i].pid &&
+		                       !strcmp(a.what, rows[i].what) && !a.behalf
+		                 : r < 0,
+		      rows[i].desc);
+	}
+
+	start(0);
+	LINK("ssh", ME, ME, "ssh\0git@host");
+	LINK("zsh", ME, ME, "-zsh");
+	LINK("tundra-frost", ME, ME, "tundra-frost");
+	b = c;
+	for (int i = 0; i < b.n; i++)
+		b.l[i].pid += 1000;
+	start(0);
+	c.coolbox = 1;
+	LINK("coolbox", ME, ME, "/usr/bin/coolbox\0daemon");
+	CHECK(ask_for("branch", "devel\n1 3\nfor 5000", &b) == 0 &&
+	          a.behalf == 5000 && a.behalf_start == 900 && a.npids == 3 &&
+	          a.pids[0] == 5000 && a.pids[2] == 5002 &&
+	          !strcmp(a.order, "ssh git@host") && !strcmp(a.who, "coolbox"),
+	      "the chain of who it asks for, and its order");
+	CHECK(ask_for("branch", "devel\n1 3\nfor 5001", &b) == 0 && !a.behalf &&
+	          !a.npids && !*a.order,
+	      "a chain of another process is not its own");
+	CHECK(ask_for("branch", "devel\n1 3", &b) == 0 && !a.behalf && !a.npids,
+	      "nor is it with no for");
+	start(0);
+	LINK("tundra-askpass", ME, ME, "/usr/bin/tundra-askpass");
+	LINK("zsh", ME, ME, "zsh");
+	CHECK(ask_for("", "devel\n1 3\nfor 5000", &b) == 0 &&
+	          a.kind == ASK_DECLARED && !a.behalf && a.pids[0] == 4000,
+	      "only coolbox asks for another");
+	struct wire_ask w = wired("branch", "devel\n1 3");
+	CHECK(chain_for(&w) == 0, "and with no for, nobody");
+}
+
 static void coolbox(void) {
 	static const struct {
 		const char *hint, *prompt;
@@ -294,6 +375,9 @@ static void coolbox(void) {
 	     "crypto", 0, 0, "its recovery code, in a field of words"},
 	    {"usb", "work\n", 1, ASK_USB, ANSWER_WAIT, INPUT_TEXT, "work", 0, 0,
 	     "its USB, with no field"},
+	    {"previous", "usuario\n1 3", 1, ASK_PREVIOUS, ANSWER_FIELD, INPUT_TEXT,
+	     "usuario", 1, 3, "the password a branch had, at its attempt"},
+	    {"previous", "usuario", 0, 0, 0, 0, NULL, 0, 0, "which always says it"},
 	    {"branch", "devel", 0, 0, 0, 0, NULL, 0, 0,
 	     "a password always says the attempt"},
 	    {"recovery", "crypto\n1 3", 0, 0, 0, 0, NULL, 0, 0,
@@ -336,7 +420,8 @@ static void coolbox(void) {
 	LINK("tundra-borealis", ME, ME, "tundra-borealis");
 	CHECK(ask("branch", "w\xd0\xbe\xd0\xb3k\n1 3") == 0 &&
 	          !strcmp(a.who, "coolbox") && !*a.order && !*a.detail &&
-	          a.asker == 4000 && a.npids == 2 && a.marks == TSAFETEXT_MIXED,
+	          a.asker == 4000 && !a.npids && !a.behalf &&
+	          a.marks == TSAFETEXT_MIXED,
 	      "the card says coolbox, not who ran it, nor its order");
 	CHECK(ask("branch", "a\x1b[2Jb\n1 3") == 0 &&
 	          !strcmp(a.what, "a\\x1B[2Jb") && a.marks == TSAFETEXT_CONTROL,
@@ -351,6 +436,7 @@ static void coolbox(void) {
 int main(void) {
 	parsing();
 	coolbox();
+	behalf();
 	sudo_args();
 	ssh_text();
 	cards();

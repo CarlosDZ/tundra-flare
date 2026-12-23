@@ -89,9 +89,20 @@ static int link_of(pid_t pid, struct link *l, int dir) {
 	return 0;
 }
 
-int proc_chain(int pidfd, const char *askpass, const char *coolbox,
-               struct chain *c) {
+static void exe_of(int dir, int i, const struct chain_exes *x,
+                   struct chain *c) {
 	char exe[PATH_MAX];
+	if (i > 1 || proc_exe(dir, exe, sizeof(exe)) < 0)
+		return;
+	if (i) {
+		c->borealis = x->borealis && peer_exe_is(exe, x->borealis);
+		return;
+	}
+	c->askpass = x->askpass && peer_exe_is(exe, x->askpass);
+	c->coolbox = x->coolbox && peer_exe_is(exe, x->coolbox);
+}
+
+int proc_chain(int pidfd, const struct chain_exes *x, struct chain *c) {
 	struct link again;
 	pid_t pid = proc_pid_of(pidfd);
 	memset(c, 0, sizeof(*c));
@@ -103,10 +114,7 @@ int proc_chain(int pidfd, const char *askpass, const char *coolbox,
 			ok = 0;
 		if (ok) {
 			cmdline_of(dir, l);
-			if (!i && proc_exe(dir, exe, sizeof(exe)) == 0) {
-				c->askpass = askpass && peer_exe_is(exe, askpass);
-				c->coolbox = coolbox && peer_exe_is(exe, coolbox);
-			}
+			exe_of(dir, i, x, c);
 			c->n++;
 			pid = l->ppid;
 		}
@@ -123,4 +131,13 @@ int proc_chain(int pidfd, const char *askpass, const char *coolbox,
 	if (dir >= 0)
 		close(dir);
 	return same && proc_alive(pidfd) ? 0 : -1;
+}
+
+int proc_chain_pid(pid_t pid, const struct chain_exes *x, struct chain *c) {
+	int pidfd = pid > 0 ? (int)pidfd_open(pid, 0) : -1;
+	if (pidfd < 0)
+		return -1;
+	int r = proc_chain(pidfd, x, c);
+	close(pidfd);
+	return r;
 }

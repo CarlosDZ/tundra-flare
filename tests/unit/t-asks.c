@@ -15,6 +15,13 @@ static struct ask got;
 static struct wire_list listed;
 static unsigned asked, gone, barred, lists;
 static char sock[64], noted[WIRE_NOTE_MAX + 1];
+static int64_t now = 1000;
+
+static int opened(const char *askpass, const char *coolbox,
+                  const char *borealis) {
+	struct chain_exes x = {askpass, coolbox, borealis};
+	return asks_open(&q, sock, &x);
+}
 
 static void on_ask(void *d, unsigned client, const struct ask *a) {
 	(void)d;
@@ -50,7 +57,7 @@ static void turn(int ms) {
 	struct pollfd pf[ASKS_FDS];
 	asks_poll(&q, pf);
 	if (poll(pf, ASKS_FDS, ms) > 0)
-		asks_process(&q, pf, &ev);
+		asks_process(&q, pf, now, &ev);
 }
 
 static int until(unsigned *what) {
@@ -89,6 +96,8 @@ static pid_t speaks(const char *const *lines, int out) {
 	if (connect(fd, (struct sockaddr *)&a, sizeof(a)) < 0)
 		_exit(3);
 	for (; *lines; lines++) {
+		if (**lines == '~')
+			pause();
 		if (**lines == '>') {
 			size_t n = strlen(*lines + 1);
 			if (send(fd, *lines + 1, n, 0) != (ssize_t)n)
@@ -129,7 +138,7 @@ int main(void) {
 		return test_summary();
 	}
 	snprintf(sock, sizeof(sock), "%s/tundra-flare.socket", dir);
-	CHECK(asks_open(&q, sock, self, NULL) == 0 && stat(sock, &st) == 0 &&
+	CHECK(opened(self, NULL, NULL) == 0 && stat(sock, &st) == 0 &&
 	          S_ISSOCK(st.st_mode) && (st.st_mode & 0777) == 0600,
 	      "flare listens on a socket of its user alone");
 
@@ -165,7 +174,7 @@ int main(void) {
 	      "a client that goes before its answer is gone");
 
 	asks_close(&q);
-	CHECK(asks_open(&q, sock, "/usr/bin/tundra-askpass", NULL) == 0,
+	CHECK(opened("/usr/bin/tundra-askpass", NULL, NULL) == 0,
 	      "the socket is taken again after flare ends");
 	asked = 0;
 	c = client(msg, (size_t)len, p[1], 1);
@@ -182,7 +191,7 @@ int main(void) {
 	CHECK(ended(c) == 1 && !asked && !gone,
 	      "a broken request is closed with no card");
 	asks_close(&q);
-	CHECK(asks_open(&q, sock, "/usr/bin/tundra-askpass", self) == 0,
+	CHECK(opened("/usr/bin/tundra-askpass", self, self) == 0,
 	      "flare knows coolbox by its program");
 	static const char *const bar[] = {">BAR\n", "<", ">LIST\ngit\nmail",
 	                                  "<",      "<", NULL};
@@ -192,13 +201,67 @@ int main(void) {
 	          lists == barred && listed.n == 2 &&
 	          !strcmp(listed.label[1], "mail"),
 	      "and answers what flare queries with its list");
-	CHECK(asks_query(&q, 999, "x", 1) < 0 && asks_pick(&q, 999, 0, 0) < 0,
+	CHECK(asks_query(&q, 999, "x", 1) < 0 && asks_pick(&q, 999, 0, 0, now) < 0,
 	      "only to a bar that is there");
-	CHECK(asks_pick(&q, barred, 1, 0) == 0 && ended(c) == 0,
+	CHECK(asks_pick(&q, barred, 1, 0, now) == 0 && ended(c) == 0,
 	      "the pick goes and the bar ends");
 	CHECK(!strcmp(heard(p[0]), "QUERY\n|PICK 2 type\n|EOF|"),
 	      "the query, the pick and nothing else");
 	CHECK(!gone, "a bar picked is not gone");
+
+	char ask[WIRE_MAX];
+	barred = lists = 0;
+	static const char *const stays[] = {">BAR\n", "<", ">LIST\ngit",
+	                                    "<",      "~", NULL};
+	pid_t b = speaks(stays, p[1]);
+	until(&barred);
+	asks_query(&q, barred, "", 0);
+	until(&lists);
+	CHECK(asks_pick(&q, barred, 1, 0, now) == 0 && q.picked.pid == b,
+	      "a bar that borealis started is picked");
+	asked = 0;
+	snprintf(ask, sizeof(ask), "ASK branch\ndevel\n1 3\nfor %d", (int)b);
+	char said[WIRE_MAX + 1];
+	snprintf(said, sizeof(said), ">%s", ask);
+	const char *const speak[] = {said, "<", NULL};
+	c = speaks(speak, p[1]);
+	CHECK(until(&asked) && got.behalf == b && got.picked && got.npids >= 2 &&
+	          got.pids[0] == b && got.pids[1] == getpid() && *got.order,
+	      "what coolbox asks for it, then, takes the keyboard");
+	asks_answer(&q, asked, NULL, 0);
+	ended(c);
+	asked = 0;
+	now += ASKS_PICKED_MS;
+	c = speaks(speak, p[1]);
+	CHECK(until(&asked) && got.behalf == b && !got.picked && got.npids >= 2,
+	      "but not 5 s after the pick");
+	asks_answer(&q, asked, NULL, 0);
+	ended(c);
+	kill(b, SIGTERM);
+	ended(b);
+	heard(p[0]);
+
+	asked = 0;
+	static const char *const nobody[] = {
+	    ">ASK branch\ndevel\n1 3\nfor 2147483647", "<", NULL};
+	c = speaks(nobody, p[1]);
+	CHECK(until(&asked) && got.kind == ASK_BRANCH && !got.behalf &&
+	          !got.npids && !*got.order && !got.picked,
+	      "a pid of nobody is no for");
+	asks_answer(&q, asked, NULL, 0);
+	ended(c);
+	heard(p[0]);
+	if (stat("/proc/1", &st) == 0 && st.st_uid != getuid()) {
+		asked = 0;
+		static const char *const root[] = {">ASK branch\ndevel\n1 3\nfor 1",
+		                                   "<", NULL};
+		c = speaks(root, p[1]);
+		CHECK(until(&asked) && !got.behalf && !got.npids,
+		      "nor one of another user");
+		asks_answer(&q, asked, NULL, 0);
+		ended(c);
+		heard(p[0]);
+	}
 
 	barred = lists = 0;
 	static const char *const unasked[] = {">BAR\n", ">TELL\n", "<", NULL};
@@ -248,14 +311,34 @@ int main(void) {
 	heard(p[0]);
 
 	asks_close(&q);
-	CHECK(asks_open(&q, sock, "/usr/bin/tundra-askpass", "/usr/bin/coolbox") ==
-	          0,
+	CHECK(opened("/usr/bin/tundra-askpass", "/usr/bin/coolbox", self) == 0,
 	      "with another program");
 	static const char *const fake[] = {">BAR\n", "<", NULL};
 	c = speaks(fake, p[1]);
 	for (int i = 0; i < 10; i++)
 		turn(50);
 	CHECK(ended(c) == 0 && !barred, "the bar is refused");
+	asks_close(&q);
+	opened("/usr/bin/tundra-askpass", self, "/usr/bin/tundra-borealis");
+	barred = lists = 0;
+	b = speaks(stays, p[1]);
+	until(&barred);
+	asks_query(&q, barred, "", 0);
+	until(&lists);
+	asks_pick(&q, barred, 1, 0, now);
+	asked = 0;
+	snprintf(ask, sizeof(ask), "ASK branch\ndevel\n1 3\nfor %d", (int)b);
+	snprintf(said, sizeof(said), ">%s", ask);
+	c = speaks(speak, p[1]);
+	CHECK(until(&asked) && got.behalf == b && !got.picked && !q.picked.pid,
+	      "a bar not started by borealis never takes the keyboard");
+	asks_answer(&q, asked, NULL, 0);
+	ended(c);
+	kill(b, SIGTERM);
+	ended(b);
+	heard(p[0]);
+	asks_close(&q);
+	opened("/usr/bin/tundra-askpass", "/usr/bin/coolbox", self);
 	c = speaks(note, p[1]);
 	for (int i = 0; i < 10; i++)
 		turn(50);
@@ -293,6 +376,28 @@ int main(void) {
 		CHECK(asks_step(steps[i].mode, steps[i].kind, steps[i].coolbox) ==
 		          steps[i].step,
 		      steps[i].what);
+
+	static const struct asks_pick none, pick = {100, 7, 1000};
+	static const struct {
+		const struct asks_pick *p;
+		pid_t pid;
+		unsigned long long start;
+		int64_t now;
+		int fresh;
+		const char *what;
+	} fresh[] = {
+	    {&pick, 100, 7, 1000, 1, "a pick is fresh when made"},
+	    {&pick, 100, 7, 5999, 1, "and for 5 s"},
+	    {&pick, 100, 7, 6000, 0, "not after"},
+	    {&pick, 100, 7, 999, 0, "nor before it"},
+	    {&pick, 100, 8, 1000, 0, "nor for another process with its pid"},
+	    {&pick, 101, 7, 1000, 0, "nor another pid"},
+	    {&none, 0, 0, 0, 0, "and there is none at first"},
+	};
+	for (size_t i = 0; i < sizeof(fresh) / sizeof(fresh[0]); i++)
+		CHECK(asks_fresh(fresh[i].p, fresh[i].pid, fresh[i].start,
+		                 fresh[i].now) == fresh[i].fresh,
+		      fresh[i].what);
 
 	asks_close(&q);
 	CHECK(stat(sock, &st) < 0, "and the socket goes with flare");

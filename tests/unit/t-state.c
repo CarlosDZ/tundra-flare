@@ -460,6 +460,9 @@ static void coolbox_cards(void) {
 	     "coolbox"},
 	    {ASK_USB, ANSWER_WAIT, 0, 0, "mount the USB of branch devel",
 	     "coolbox"},
+	    {ASK_PREVIOUS, ANSWER_FIELD, 1, 3,
+	     "the previous password of branch devel",
+	     "attempt 1 of 3\nthe login password has changed\ncoolbox"},
 	};
 	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
 		memset(&a, 0, sizeof(a));
@@ -486,6 +489,57 @@ static void coolbox_cards(void) {
 	unsigned again = state_ask(&st, 90, &a, NULL);
 	CHECK(state_item(&st, again)->ask.attempt == 1,
 	      "coolbox counts its attempts, not flare");
+	snprintf(a.what, sizeof(a.what), "devel");
+	snprintf(a.who, sizeof(a.who), "coolbox");
+	snprintf(a.order, sizeof(a.order), "ssh git@host");
+	again = state_ask(&st, 92, &a, NULL);
+	CHECK(!strcmp(state_item(&st, again)->body,
+	              "attempt 1 of 3\ncoolbox for ssh git@host"),
+	      "and says who it asks for");
+
+	static const struct {
+		int window, picked, locked, focused;
+		pid_t pids[2];
+		int npids, takes;
+		const char *what;
+	} keys[] = {
+	    {300, 0, 0, 0, {0}, 0, 0, "with no for, coolbox waits for Super + A"},
+	    {300,
+	     0,
+	     0,
+	     0,
+	     {200, 300},
+	     2,
+	     1,
+	     "it takes the keyboard when who it asks for reaches the window"},
+	    {300, 0, 0, 0, {200, 250}, 2, 0, "not when it does not"},
+	    {0, 0, 0, 0, {200, 300}, 2, 0, "nor with no window"},
+	    {0, 1, 0, 0, {200}, 1, 1, "a bar just picked takes it"},
+	    {0, 1, 1, 0, {200}, 1, 0, "but not under the lock"},
+	    {0, 1, 0, 1, {200}, 1, 0, "nor from another card"},
+	};
+	for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+		state_init(&st, &p);
+		acts.n = 0;
+		if (keys[i].focused) {
+			struct ask other = a;
+			other.npids = 0;
+			state_ask(&st, 93, &other, &acts);
+			state_attend(&st, &acts);
+		}
+		if (keys[i].locked)
+			state_lock(&st, 1, 0, &acts);
+		state_window(&st, keys[i].window);
+		struct ask k = a;
+		k.picked = keys[i].picked;
+		memcpy(k.pids, keys[i].pids, sizeof(keys[i].pids));
+		k.npids = keys[i].npids;
+		unsigned was = st.focus;
+		unsigned kid = state_ask(&st, 94, &k, &acts);
+		CHECK(kid && (st.focus == kid) == keys[i].takes &&
+		          (keys[i].focused ? st.focus == was : 1),
+		      keys[i].what);
+	}
 
 	state_init(&st, &p);
 	a.kind = ASK_BRANCH_PIN;

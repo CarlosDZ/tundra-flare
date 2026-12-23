@@ -31,6 +31,7 @@ WORK=$(mktemp -d /tmp/flare-coolbox.XXXXXX)
 SOCK=$WORK/tundra-flare.socket
 export FLARE_ASKPASS=$SOCK FLARE_HEADLESS=1
 export FLARE_COOLBOX_EXE="$(readlink -f "$(command -v python3)")"
+export FLARE_BOREALIS="$FLARE_COOLBOX_EXE"
 export FLARE_NETD=$WORK/network.socket FLARE_POLICY=$WORK/policy
 : >"$FLARE_POLICY"
 
@@ -56,11 +57,22 @@ coolbox() {
 import os, socket, sys, time
 path, log = sys.argv[1], sys.argv[2]
 names = ["devel/git", "devel/gitlab", "mail"]
+steps = sys.argv[3:]
+if steps and steps[0] == "fork":
+    steps = steps[1:]
+    child = os.fork()
+    if child:
+        os.waitpid(child, 0)
+        sys.exit(0)
 s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
 s.connect(path)
 heard = []
-for step in sys.argv[3:]:
-    if step.startswith("send:"):
+for step in steps:
+    if step.startswith("pid:"):
+        with open(step[4:] + ".tmp", "w") as f:
+            f.write(str(os.getpid()))
+        os.rename(step[4:] + ".tmp", step[4:])
+    elif step.startswith("send:"):
         s.send(step[5:].encode().decode("unicode_escape").encode())
     elif step.startswith("wait:"):
         while not os.path.exists(step[5:]):
@@ -168,6 +180,82 @@ waits shows "^ask [0-9]* usb "
 echo attend >&3
 echo escape >&3
 check "Esc on it says no" waits is "$WORK/usb" "$(printf 'NO\n')"
+
+coolbox previous "send:ASK previous\nusuario\n1 3" recv
+check "the previous password of a branch, in a field" \
+	waits shows "^ask [0-9]* previous coolbox 1/3 usuario|||field 0$"
+echo attend >&3
+echo "type old" >&3
+echo enter >&3
+check "is given as the others" waits is "$WORK/previous" "$(printf 'OK\nold')"
+
+echo "window $$" >&3
+coolbox self "send:ASK branch\ndevel\n1 3" recv
+check "with no for, a card waits for Super + A" \
+	waits shows "^ask [0-9]* branch coolbox 1/3 devel|||field 0$"
+check "though coolbox runs inside the window" shows "^notices 1 focus 0$"
+echo escape >&3
+echo attend >&3
+echo escape >&3
+waits is "$WORK/self" "$(printf 'NO\n')"
+
+sleep 30 &
+ssh=$!
+coolbox for "send:ASK branch\ndevel\n1 3\nfor $ssh" recv
+check "for a process of the window it takes the keyboard" \
+	waits shows "^notices 1 focus [1-9]"
+check "and says who it asks for" \
+	shows "^ask [0-9]* branch coolbox 1/3 devel||sleep 30|field 0$"
+echo "type pass" >&3
+echo enter >&3
+check "what is typed goes at once" waits is "$WORK/for" "$(printf 'OK\npass')"
+
+echo "window 1" >&3
+coolbox other "send:ASK branch\ndevel\n1 3\nfor $ssh" recv
+waits shows "^ask [0-9]* branch coolbox 1/3 devel||sleep 30|"
+check "for one of another window it waits" shows "^notices 1 focus 0$"
+echo attend >&3
+echo escape >&3
+waits is "$WORK/other" "$(printf 'NO\n')"
+kill "$ssh"
+
+echo "window $$" >&3
+coolbox nobody "send:ASK branch\ndevel\n1 3\nfor 2147483647" recv
+waits shows "^ask [0-9]* branch coolbox 1/3 devel|||"
+check "a pid of nobody is no for" shows "^notices 1 focus 0$"
+echo attend >&3
+echo escape >&3
+waits is "$WORK/nobody" "$(printf 'NO\n')"
+echo "window 0" >&3
+
+rm -f "$WORK/barpid"
+coolbox launched fork bar "pid:$WORK/barpid" "wait:$WORK/done"
+waits shows "^bar [0-9]* waiting 0 pick 1 |devel/git,"
+echo enter >&3
+waits test -s "$WORK/barpid"
+coolbox picked "send:ASK branch\ndevel\n1 3\nfor $(cat "$WORK/barpid")" recv
+check "what coolbox asks for a bar of borealis just picked takes the keyboard" \
+	waits shows "^notices 1 focus [1-9]"
+echo "type pass" >&3
+echo enter >&3
+check "and is answered" waits is "$WORK/picked" "$(printf 'OK\npass')"
+touch "$WORK/done"
+waits is "$WORK/launched" "$(printf 'PICK 1 type\n|EOF')"
+
+rm -f "$WORK/barpid" "$WORK/done"
+coolbox alone bar "pid:$WORK/barpid" "wait:$WORK/done"
+waits shows "^bar [0-9]* waiting 0 pick 1 |devel/git,"
+echo enter >&3
+waits test -s "$WORK/barpid"
+coolbox unpicked "send:ASK branch\ndevel\n1 3\nfor $(cat "$WORK/barpid")" recv
+waits shows "^ask [0-9]* branch coolbox 1/3 devel||"
+check "one of a bar borealis did not start waits" \
+	shows "^notices 1 focus 0$"
+echo attend >&3
+echo escape >&3
+waits is "$WORK/unpicked" "$(printf 'NO\n')"
+touch "$WORK/done"
+waits test -s "$WORK/alone"
 
 coolbox note "send:NOTE\nthe last copy of devel is 34 days old" recv
 check "a notice of coolbox" \

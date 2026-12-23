@@ -140,7 +140,7 @@ static void on_list(void *data, unsigned client, const struct wire_list *l) {
 
 static void on_note(void *data, const char *text) {
 	(void)data;
-	state_note(&f.st, f.asks.coolbox, text);
+	state_note(&f.st, f.asks.exes.coolbox, text);
 	f.dirty = 1;
 }
 
@@ -170,7 +170,8 @@ static void apply(const struct acts *acts) {
 			if (q)
 				asks_query(&f.asks, a->src, q, n);
 		} else if (a->kind == ACT_BAR_PICK)
-			asks_pick(&f.asks, a->src, a->reason, !strcmp(a->key, "copy"));
+			asks_pick(&f.asks, a->src, a->reason, !strcmp(a->key, "copy"),
+			          now_ms());
 		else if (a->kind == ACT_DBUS_CLOSED || a->kind == ACT_DBUS_ACTION) {
 			if (f.notify)
 				notify_emit(f.notify, a);
@@ -289,9 +290,10 @@ static void open_asks(void) {
 	char path[sizeof(f.asks.path)];
 	snprintf(path, sizeof(path), "/run/user/%u/%s", (unsigned)getuid(),
 	         ASKS_NAME);
-	if (asks_open(&f.asks, setting("FLARE_ASKPASS", path),
-	              setting("FLARE_ASKPASS_EXE", ASKPASS_PATH),
-	              setting("FLARE_COOLBOX_EXE", COOLBOX_PATH)) < 0)
+	struct chain_exes x = {setting("FLARE_ASKPASS_EXE", ASKPASS_PATH),
+	                       setting("FLARE_COOLBOX_EXE", COOLBOX_PATH),
+	                       setting("FLARE_BOREALIS", BOREALIS_PATH)};
+	if (asks_open(&f.asks, setting("FLARE_ASKPASS", path), &x) < 0)
 		fprintf(stderr, "tundra-flare: no credentials window\n");
 }
 
@@ -367,7 +369,7 @@ static int run(void) {
 		if (f.notify)
 			notify_process(f.notify);
 		if (r > 0)
-			asks_process(&f.asks, pf + 3, &ev);
+			asks_process(&f.asks, pf + 3, now_ms(), &ev);
 		if (f.headless && pf[2].revents && read_commands() < 0)
 			break;
 		if (!f.headless && r == 0)

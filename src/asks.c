@@ -16,13 +16,11 @@ void asks_init(struct asks *a) {
 		a->c[i].fd = -1;
 }
 
-int asks_open(struct asks *a, const char *path, const char *askpass,
-              const char *coolbox) {
+int asks_open(struct asks *a, const char *path, const struct chain_exes *x) {
 	struct sockaddr_un addr = {.sun_family = AF_UNIX};
 	struct stat st;
 	asks_init(a);
-	a->askpass = askpass;
-	a->coolbox = coolbox;
+	a->exes = *x;
 	if (strlen(path) >= sizeof(addr.sun_path))
 		return -1;
 	snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
@@ -52,6 +50,9 @@ static void drop(struct asks_client *c) {
 	c->fd = -1;
 	c->id = 0;
 	c->mode = CLIENT_NEW;
+	c->pid = 0;
+	c->start = 0;
+	c->borealis = 0;
 }
 
 void asks_close(struct asks *a) {
@@ -126,14 +127,21 @@ static int chain_of(struct asks *a, struct asks_client *c,
 	int pidfd = -1;
 	if (getsockopt(c->fd, SOL_SOCKET, SO_PEERPIDFD, &pidfd, &ilen) < 0)
 		return -1;
-	int r = proc_chain(pidfd, a->askpass, a->coolbox, chain);
+	int r = proc_chain(pidfd, &a->exes, chain);
 	close(pidfd);
 	return r;
 }
 
+int asks_fresh(const struct asks_pick *p, pid_t pid, unsigned long long start,
+               int64_t now) {
+	return p->pid > 0 && p->pid == pid && p->start == start && now >= p->at &&
+	       now - p->at < ASKS_PICKED_MS;
+}
+
 static int first(struct asks *a, struct asks_client *c, const char *msg,
-                 size_t len, const struct asks_events *ev) {
-	static struct chain chain;
+                 size_t len, int64_t now, const struct asks_events *ev) {
+	static struct chain chain, behalf;
+	const struct chain *by;
 	char text[WIRE_NOTE_MAX + 1];
 	struct wire_ask w;
 	struct ask ask;
@@ -142,14 +150,24 @@ static int first(struct asks *a, struct asks_client *c, const char *msg,
 		return -1;
 	switch (asks_step(c->mode, kind, chain.coolbox)) {
 	case STEP_ASK:
-		if (wire_ask_decode(msg, len, &w) < 0 ||
-		    chain_ask(&chain, &w, &ask) < 0)
+		if (wire_ask_decode(msg, len, &w) < 0)
 			return -1;
+		by = chain.coolbox &&
+		             proc_chain_pid(chain_for(&w), &a->exes, &behalf) == 0
+		         ? &behalf
+		         : NULL;
+		if (chain_ask(&chain, by, &w, &ask) < 0)
+			return -1;
+		ask.picked = ask.behalf &&
+		             asks_fresh(&a->picked, ask.behalf, ask.behalf_start, now);
 		c->mode = ask.kind == ASK_USB ? CLIENT_USB : CLIENT_CARD;
 		ev->ask(ev->data, c->id, &ask);
 		return 0;
 	case STEP_BAR:
 		c->mode = CLIENT_BAR;
+		c->pid = chain.l[0].pid;
+		c->start = chain.l[0].start;
+		c->borealis = chain.borealis;
 		ev->bar(ev->data, c->id);
 		return 0;
 	case STEP_NOTE:
@@ -174,14 +192,15 @@ static int later(struct asks_client *c, const char *msg, size_t len,
 	return 0;
 }
 
-static void serve(struct asks *a, struct asks_client *c,
+static void serve(struct asks *a, struct asks_client *c, int64_t now,
                   const struct asks_events *ev) {
 	char msg[WIRE_MAX];
 	ssize_t n = recv(c->fd, msg, sizeof(msg), MSG_TRUNC);
 	if (n < 0 && (errno == EAGAIN || errno == EINTR))
 		return;
 	int ok = n > 0 && (size_t)n <= sizeof(msg);
-	if (ok && c->mode == CLIENT_NEW && first(a, c, msg, (size_t)n, ev) == 0)
+	if (ok && c->mode == CLIENT_NEW &&
+	    first(a, c, msg, (size_t)n, now, ev) == 0)
 		return;
 	if (ok && c->mode != CLIENT_NEW && later(c, msg, (size_t)n, ev) == 0)
 		return;
@@ -192,13 +211,13 @@ static void serve(struct asks *a, struct asks_client *c,
 	drop(c);
 }
 
-void asks_process(struct asks *a, const struct pollfd *pf,
+void asks_process(struct asks *a, const struct pollfd *pf, int64_t now,
                   const struct asks_events *ev) {
 	if (a->fd >= 0 && pf[0].revents & POLLIN)
 		take(a);
 	for (int i = 0; i < ASKS_MAX; i++)
 		if (a->c[i].fd >= 0 && pf[1 + i].fd == a->c[i].fd && pf[1 + i].revents)
-			serve(a, &a->c[i], ev);
+			serve(a, &a->c[i], now, ev);
 }
 
 static struct asks_client *client_of(struct asks *a, unsigned client) {
@@ -232,10 +251,16 @@ int asks_query(struct asks *a, unsigned client, const char *text, size_t n) {
 	return sent(c, msg, wire_query_encode(text, n, msg, sizeof(msg)), 0);
 }
 
-int asks_pick(struct asks *a, unsigned client, int n, int copy) {
+int asks_pick(struct asks *a, unsigned client, int n, int copy, int64_t now) {
 	char msg[WIRE_MAX];
 	struct asks_client *c = client_of(a, client);
 	if (!c || c->mode != CLIENT_BAR)
 		return -1;
-	return sent(c, msg, wire_pick_encode(n, copy, msg, sizeof(msg)), 1);
+	struct asks_pick p = {c->pid, c->start, now};
+	int borealis = c->borealis;
+	if (sent(c, msg, wire_pick_encode(n, copy, msg, sizeof(msg)), 1) < 0)
+		return -1;
+	if (borealis)
+		a->picked = p;
+	return 0;
 }
