@@ -426,10 +426,22 @@ static void kb_leave(void *d, struct wl_keyboard *k, uint32_t serial,
 	hide();
 }
 
-static int reveals(xkb_keysym_t sym) {
-	return (sym == XKB_KEY_r || sym == XKB_KEY_R) &&
-	       xkb_state_mod_name_is_active(s.xs, XKB_MOD_NAME_CTRL,
+static int ctrl(void) {
+	return xkb_state_mod_name_is_active(s.xs, XKB_MOD_NAME_CTRL,
 	                                    XKB_STATE_MODS_EFFECTIVE) > 0;
+}
+
+static int reveals(xkb_keysym_t sym) {
+	return (sym == XKB_KEY_r || sym == XKB_KEY_R) && ctrl();
+}
+
+static int moves(xkb_keysym_t sym) {
+	if (sym == XKB_KEY_Up || (ctrl() && (sym == XKB_KEY_p || sym == XKB_KEY_P)))
+		return -1;
+	if (sym == XKB_KEY_Down ||
+	    (ctrl() && (sym == XKB_KEY_n || sym == XKB_KEY_N)))
+		return 1;
+	return 0;
 }
 
 static void typed(xkb_keysym_t sym, xkb_keycode_t code, struct acts *acts) {
@@ -438,8 +450,12 @@ static void typed(xkb_keysym_t sym, xkb_keycode_t code, struct acts *acts) {
 		state_escape(s.st, acts);
 	else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)
 		state_enter(s.st, acts);
+	else if (sym == XKB_KEY_Tab)
+		state_tab(s.st, acts);
 	else if (sym == XKB_KEY_BackSpace)
 		state_erase(s.st, acts);
+	else if (moves(sym))
+		state_move(s.st, moves(sym));
 	else {
 		int n = xkb_state_key_get_utf8(s.xs, code, text, sizeof(text));
 		if (n > 0 && (size_t)n < sizeof(text))

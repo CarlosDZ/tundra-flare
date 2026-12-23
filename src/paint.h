@@ -9,7 +9,7 @@
 #include "state.h"
 
 #define PAINT_LINE 24
-#define PAINT_HITS (LAYOUT_SHOWN * ALERT_OPTIONS)
+#define PAINT_HITS (LAYOUT_SHOWN * WIRE_LABELS)
 #define PAINT_ART_MAX (1 << 20)
 
 struct art_file {
@@ -24,7 +24,7 @@ struct look {
 	struct layout_look lay;
 	struct glyphs digits;
 	struct art_file font, answers;
-	uint32_t surface, text, dim, focus, red, black;
+	uint32_t surface, text, dim, focus, red, black, warn;
 	int told;
 };
 

@@ -12,7 +12,7 @@
 #include <sys/stat.h>
 
 #define W 520
-#define H 1500
+#define H 2400
 
 static uint32_t px[W * H];
 
@@ -42,6 +42,21 @@ static int seen(uint32_t color, int x0, int y0, int x1, int y1) {
 		for (int x = x0; x < x1; x++)
 			if (px[y * W + x] == color)
 				return 1;
+	return 0;
+}
+
+static int near(uint32_t color, int x0, int y0, int x1, int y1) {
+	for (int y = y0; y < y1; y++)
+		for (int x = x0; x < x1; x++) {
+			int ok = 1;
+			for (int sh = 0; sh < 24; sh += 8) {
+				int d = (int)(px[y * W + x] >> sh & 0xff) -
+				        (int)(color >> sh & 0xff);
+				ok &= d > -0x18 && d < 0x18;
+			}
+			if (ok)
+				return 1;
+		}
 	return 0;
 }
 
@@ -295,6 +310,117 @@ int main(void) {
 	          !strncmp(it->body + hw.start[2], "git: ssh", 8),
 	      "a new server: its fingerprint whole, who and the order, and the "
 	      "options yes and no");
+	y += card_height(&l, it) + 8;
+
+	static struct item bi;
+	struct wire_list wl = {3, {"devel/github", "devel/g\xd1\x96thub", "mail"}};
+	bi.id = 900;
+	bi.origin = ORIGIN_BAR;
+	snprintf(bi.title, sizeof(bi.title), "coolbox");
+	snprintf(bi.bar.query, sizeof(bi.bar.query), "git");
+	bi.bar.qlen = 3;
+	labels(&bi.bar, &wl);
+	bi.bar.pick = 2;
+	layout_bar(&l.lay, 3, &b);
+	v = (struct card_view){&bi, "accent", 1, 1, 0, NULL, 0};
+	n = card_paint(c, 0, y, &l, &v, hits, PAINT_HITS);
+	fy = y + b.answers_y;
+	CHECK(card_height(&l, &bi) == b.h && n == 3 && hits[2].option == 3 &&
+	          hits[2].y == y + b.list_y + 2 * b.row_h,
+	      "the bar: its field and a row for each name, each a place to click");
+	CHECK(
+	    near(l.text, fx, fy, fx + fw, fy + l.lay.button_h) &&
+	        seen(l.focus, fx + 3 * k + 3 * k, fy + 3 * k, fx + fw, fy + 4 * k),
+	    "what is typed in the field is seen, the cursor after it");
+	int ry = y + b.list_y;
+	CHECK(bi.bar.marks[0] & TSAFETEXT_CONFUSABLE &&
+	          bi.bar.marks[1] & TSAFETEXT_CONFUSABLE &&
+	          near(l.warn, fx, ry, fx + fw, ry + 2 * b.row_h) &&
+	          !near(l.warn, fx, ry + 2 * b.row_h, fx + fw, ry + 3 * b.row_h),
+	      "two names that look alike, both in warn");
+	CHECK(seen(l.focus, fx, ry + 2 * b.row_h, fx + k, ry + 3 * b.row_h) &&
+	          near(l.text, fx + 3 * k, ry + 2 * b.row_h, fx + fw,
+	               ry + 3 * b.row_h) &&
+	          !seen(l.focus, fx, ry, fx + k, ry + 2 * b.row_h),
+	      "the name chosen framed, lit with the keyboard");
+	y += b.h + 8;
+
+	v.focused = 0;
+	card_paint(c, 0, y, &l, &v, hits, PAINT_HITS);
+	CHECK(!seen(l.focus, 0, y, W, y + b.h) &&
+	          seen(l.dim, fx, y + b.list_y + 2 * b.row_h, fx + k,
+	               y + b.list_y + 3 * b.row_h),
+	      "and dim without it");
+	y += b.h + 8;
+
+	bi.bar.n = 0;
+	bi.bar.qlen = 0;
+	bi.bar.query[0] = '\0';
+	layout_bar(&l.lay, 0, &b);
+	struct card_box e;
+	layout_card(&l.lay, 0, 1, &e);
+	v.focused = 1;
+	n = card_paint(c, 0, y, &l, &v, hits, PAINT_HITS);
+	CHECK(card_height(&l, &bi) == b.h && n == 0 && b.h == e.h,
+	      "with no names, only its field");
+	y += b.h + 8;
+
+	state_init(&st, &pol);
+	static const struct {
+		enum ask_kind kind;
+		enum ask_answer answer;
+		enum field_input input;
+		const char *typed;
+		int dots;
+		const char *what;
+	} cards[] = {
+	    {ASK_BRANCH_PIN, ANSWER_FIELD, INPUT_DIGITS, "1234", 4,
+	     "the PIN of a branch: its attempt and a field"},
+	    {ASK_RECOVERY, ANSWER_FIELD, INPUT_WORDS, "ab cd", 4,
+	     "its recovery code: a field"},
+	    {ASK_USB, ANSWER_WAIT, INPUT_TEXT, NULL, 0, "its USB: no field"},
+	    {ASK_PREVIOUS, ANSWER_FIELD, INPUT_TEXT, "old", 3,
+	     "its previous password: why, its attempt and a field"},
+	};
+	for (size_t i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
+		memset(&a, 0, sizeof(a));
+		a.kind = cards[i].kind;
+		a.answer = cards[i].answer;
+		a.input = cards[i].input;
+		a.attempt = a.kind == ASK_BRANCH_PIN || a.kind == ASK_PREVIOUS ? 2 : 0;
+		a.attempts = a.attempt ? 3 : 0;
+		snprintf(a.what, sizeof(a.what), "crypto");
+		snprintf(a.who, sizeof(a.who), "coolbox");
+		state_escape(&st, &acts2);
+		unsigned cid = state_ask(&st, 20 + (unsigned)i, &a, NULL);
+		state_attend(&st, &acts2);
+		if (cards[i].typed)
+			state_type(&st, cards[i].typed, strlen(cards[i].typed), &acts2);
+		it = last(&st, cid, &color);
+		v = (struct card_view){it, color, 1, 1, 0, NULL, 0};
+		v.field = state_field(&st, cid, &v.shown);
+		n = card_paint(c, 0, y, &l, &v, hits, PAINT_HITS);
+		int lines = a.kind == ASK_PREVIOUS ? 3 : a.attempts ? 2 : 1;
+		layout_card(&l.lay, lines, cards[i].typed != NULL, &b);
+		int mid = y + b.answers_y + l.lay.button_h / 2;
+		CHECK(st.focus == cid && card_height(&l, it) == b.h && n == 0,
+		      cards[i].what);
+		if (a.kind == ASK_USB) {
+			CHECK(!seen(l.focus, 0, y, W, y + b.h),
+			      "the card of a USB has no field and no cursor");
+		} else if (a.input == INPUT_WORDS) {
+			CHECK(runs(l.text, fx, fx + fw, mid) == 4 &&
+			          !seen(l.text, fx + 3 * k + 6 * k, mid - k,
+			                fx + 3 * k + 8 * k, mid + k),
+			      "a field of words leaves a gap for each space");
+		} else {
+			CHECK(runs(l.text, fx, fx + fw, mid) == cards[i].dots,
+			      a.input == INPUT_DIGITS ? "a field of digits, a dot for each"
+			                              : "a field of a password, the same");
+		}
+		y += b.h + 8;
+	}
+	CHECK(y <= H, "all of them fit the picture");
 	dump();
 	tdraw_canvas_free(c);
 	look_free(&l);

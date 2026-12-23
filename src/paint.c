@@ -141,6 +141,7 @@ int look_load(struct look *l, int line) {
 	l->dim = pick(l->theme, "dim", 0xff889196);
 	l->focus = pick(l->theme, "focus", 0xff5c96ff);
 	l->red = pick(l->theme, "alert", 0xffff1712);
+	l->warn = pick(l->theme, "warn", 0xffd2a408);
 	l->black = 0xff000000u;
 	art_load(&l->font, "borealis", "TUNDRA_BOREALIS_ART", "font", l->theme);
 	art_load(&l->answers, "flare", "TUNDRA_FLARE_ART", "answers", l->theme);
@@ -169,7 +170,8 @@ static void wrap(const struct look *l, const struct item *it,
 }
 
 static int has_field(const struct item *it) {
-	return it->origin == ORIGIN_ASK && it->ask.answer == ANSWER_FIELD;
+	return (it->origin == ORIGIN_ASK && it->ask.answer == ANSWER_FIELD) ||
+	       it->origin == ORIGIN_BAR;
 }
 
 static int has_row(const struct item *it) {
@@ -179,6 +181,10 @@ static int has_row(const struct item *it) {
 int card_height(const struct look *l, const struct item *it) {
 	struct wrapped w;
 	struct card_box c;
+	if (it->origin == ORIGIN_BAR) {
+		layout_bar(&l->lay, it->bar.n, &c);
+		return c.h;
+	}
 	wrap(l, it, &w);
 	layout_card(&l->lay, w.n, has_row(it), &c);
 	return c.h;
@@ -318,28 +324,78 @@ static size_t tail(struct tdraw_font *f, const char *s, size_t n, int room) {
 	return at;
 }
 
-static void field_paint(struct tdraw_canvas *c, int x, int y, int right,
-                        const struct look *l, const struct card_view *v) {
-	int k = l->lay.k, h = l->lay.button_h, w = right - x;
-	int in = x + 3 * k, room = w - 7 * k, end = in;
-	const struct field *f = v->field;
-	frame(c, x, y, w, h, k, v->focused ? l->focus : l->dim);
-	if (f && f->len && v->shown) {
-		size_t at = tail(l->body, f->text, f->len, room);
-		tdraw_text(c, l->body, in, y + (h - text_h(l->body)) / 2, f->text + at,
-		           f->len - at, l->text);
-		end = in + text_w(l->body, f->text + at, f->len - at);
-	} else if (f && f->len) {
-		int pitch = 3 * k, most = room / pitch;
-		size_t n = field_chars(f);
-		int dots = n > (size_t)most ? most : (int)n;
-		for (int i = 0; i < dots; i++)
+struct typed {
+	const char *s;
+	size_t len;
+	int dots, words;
+};
+
+static size_t chars(const char *s, size_t len) {
+	size_t n = 0;
+	for (size_t i = 0; i < len; i++)
+		n += ((unsigned char)s[i] & 0xc0) != 0x80;
+	return n;
+}
+
+static int dotted(struct tdraw_canvas *c, int in, int y, int h, int room,
+                  const struct look *l, const struct typed *t) {
+	int k = l->lay.k, pitch = 3 * k, most = room / pitch, i = 0;
+	size_t n = chars(t->s, t->len);
+	size_t skip = n > (size_t)most ? n - (size_t)most : 0;
+	for (size_t at = 0; at < t->len; at++) {
+		if (((unsigned char)t->s[at] & 0xc0) == 0x80)
+			continue;
+		if (skip) {
+			skip--;
+			continue;
+		}
+		if (!(t->words && t->s[at] == ' '))
 			tdraw_fill(c, in + i * pitch, y + (h - 2 * k) / 2, 2 * k, 2 * k,
 			           l->text);
-		end = in + dots * pitch;
+		i++;
 	}
-	if (v->focused)
+	return in + i * pitch;
+}
+
+static void field_paint(struct tdraw_canvas *c, int x, int y, int right,
+                        const struct look *l, int focused,
+                        const struct typed *t) {
+	int k = l->lay.k, h = l->lay.button_h, w = right - x;
+	int in = x + 3 * k, room = w - 7 * k, end = in;
+	frame(c, x, y, w, h, k, focused ? l->focus : l->dim);
+	if (t->len && !t->dots) {
+		size_t at = tail(l->body, t->s, t->len, room);
+		tdraw_text(c, l->body, in, y + (h - text_h(l->body)) / 2, t->s + at,
+		           t->len - at, l->text);
+		end = in + text_w(l->body, t->s + at, t->len - at);
+	} else if (t->len) {
+		end = dotted(c, in, y, h, room, l, t);
+	}
+	if (focused)
 		tdraw_fill(c, end, y + 3 * k, k, h - 6 * k, l->focus);
+}
+
+static int bar_paint(struct tdraw_canvas *c, int x, int y, const struct look *l,
+                     const struct card_view *v, const struct card_box *b,
+                     struct hit *hits, int max) {
+	const struct bar *bar = &v->it->bar;
+	struct typed q = {bar->query, bar->qlen, 0, 0};
+	int k = l->lay.k, left = x + b->text_x, room = b->text_room, n = 0;
+	field_paint(c, left, y + b->answers_y, x + b->w - b->inset, l, v->focused,
+	            &q);
+	for (int i = 0; i < bar->n; i++) {
+		int ry = y + b->list_y + i * b->row_h, on = i == bar->pick;
+		uint32_t ink = bar->marks[i] ? l->warn : on ? l->text : l->dim;
+		if (on)
+			frame(c, left, ry, room, b->row_h, k,
+			      v->focused ? l->focus : l->dim);
+		words(c, l->body, left + 3 * k, ry + (b->row_h - text_h(l->body)) / 2,
+		      room - 6 * k, bar->label[i], strlen(bar->label[i]), 0, ink);
+		if (n < max)
+			hits[n++] =
+			    (struct hit){v->it->id, i + 1, left, ry, room, b->row_h};
+	}
+	return n;
 }
 
 int card_paint(struct tdraw_canvas *c, int x, int y, const struct look *l,
@@ -349,7 +405,10 @@ int card_paint(struct tdraw_canvas *c, int x, int y, const struct look *l,
 	struct wrapped w;
 	struct card_box b;
 	wrap(l, it, &w);
-	layout_card(&l->lay, w.n, has_row(it), &b);
+	if (it->origin == ORIGIN_BAR)
+		layout_bar(&l->lay, it->bar.n, &b);
+	else
+		layout_card(&l->lay, w.n, has_row(it), &b);
 	struct tdraw_pen fill = {red ? l->red : l->surface, 0, 1};
 	tdraw_rect(c, (float)x, (float)y, (float)b.w, (float)b.h, 8, &fill);
 	uint32_t stripe = red ? l->black : look_color(l, v->color);
@@ -377,8 +436,14 @@ int card_paint(struct tdraw_canvas *c, int x, int y, const struct look *l,
 		      i == w.n - 1 && w.cut ? strcspn(it->body + w.start[i], "\n")
 		                            : w.len[i],
 		      i == w.n - 1 && w.cut, body);
+	if (it->origin == ORIGIN_BAR)
+		return bar_paint(c, x, y, l, v, &b, hits, max);
 	if (has_field(it)) {
-		field_paint(c, x + b.text_x, y + b.answers_y, x + b.w - b.inset, l, v);
+		const struct field *f = v->field;
+		struct typed t = {f ? f->text : "", f ? f->len : 0, !v->shown,
+		                  it->ask.input == INPUT_WORDS};
+		field_paint(c, x + b.text_x, y + b.answers_y, x + b.w - b.inset, l,
+		            v->focused, &t);
 		return 0;
 	}
 	if (!it->noptions)

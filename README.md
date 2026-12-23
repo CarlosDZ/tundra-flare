@@ -1,11 +1,12 @@
 # tundra-flare
 
 The alerts and notifications of Tundra OS (ADR-037): those of the daemons, from
-their sockets, and those of programs, over D-Bus; and the window that asks for
-credentials (ADR-061), for `tundra-askpass`. borealis starts it and lets it
-alone draw above everything; it never takes the keyboard by itself. Where the
-notices go is up to borealis: under its header, their right edge with the
-header's, on the screen that has the focus.
+their sockets, and those of programs, over D-Bus; the window that asks for
+credentials (ADR-061), for `tundra-askpass`; and the bar and the cards of
+tundra-coolbox (ADR-062). borealis starts it and lets it alone draw above
+everything; it never takes the keyboard by itself. Where the notices go is up
+to borealis: under its header, their right edge with the header's, on the
+screen that has the focus.
 
 ## Usage
 
@@ -75,6 +76,51 @@ options. Its field has a dot for each character typed, and then:
 
 What is typed is kept in one buffer of flare and one of `tundra-askpass`, and
 wiped as soon as it is given.
+
+## coolbox
+
+flare knows tundra-coolbox by its program, `/usr/bin/coolbox`, on the same
+socket, one card for each connection. Its cards say coolbox, the branch and who
+it asks for:
+
+| coolbox sends | The card | flare answers |
+|---------------|----------|---------------|
+| `ASK branch\n<branch>\n<attempt> <of>` | The password of the branch, and its attempt | `OK\n<secret>`, or `NO\n` with Esc |
+| `ASK pin\n<branch>\n<attempt> <of>` | Its PIN, in a field of digits | The same |
+| `ASK previous\n<branch>\n<attempt> <of>` | The password it had before the login password changed | The same |
+| `ASK recovery\n<branch>` | Its recovery code, in a field of words: small letters, one space between them | The same |
+| `ASK usb\n<branch>` | To mount its USB, with no field; it goes when coolbox sends `DONE\n` | `NO\n` with Esc |
+| `BAR\n` | The bar | Below |
+| `NOTE\n<text>` | A notice | None; flare hangs up |
+
+An `ASK` of coolbox may end in a line `for <pid>`: the process it asks for, such
+as the ssh that wants a signature. flare reads the chain of that process itself,
+and the card takes the keyboard if the chain reaches the window with the focus,
+or if it is a `coolbox bar` started by borealis whose bar was picked less than
+5 s ago. Otherwise, with no `for`, or with a pid that is not of a process of
+the user, the card waits for Super + A.
+
+Super + P starts `coolbox bar`, which asks flare for the bar: a card with a
+field and up to 8 names, which takes the keyboard as it comes out, unless the
+session is locked or another card has it. When it opens, and at each change of
+the field, flare sends `QUERY\n<text>`; coolbox answers with the names that
+match, `LIST\n<name>\n…`, in order. flare never gets a secret from the bar.
+
+| Key | Does |
+|-----|------|
+| Up, Down, Ctrl + P, Ctrl + N | Choose a name |
+| Enter | `PICK <n> type\n`: coolbox types its secret in the window that had the focus |
+| Tab | `PICK <n> copy\n`: coolbox copies it |
+| Esc | `NO\n` |
+
+`<n>` counts from 1. A click on a name types it too. Enter or Tab while a
+list is on its way wait for it, and pick its first name; a list nobody asked
+for closes the bar with `NO\n`. The names go through tundra-libsafetext: one
+with a mark, or that looks like another of the list, is drawn in `warn`.
+
+A notice of coolbox, such as the reminder of an old copy, is one of D-Bus of
+normal weight, under the `program` block of `/usr/bin/coolbox`, with its title
+`coolbox` and its lines through tundra-libsafetext.
 
 ## Look
 
@@ -153,7 +199,8 @@ when it is cancelled or flare does not answer, and `2` on invalid usage.
 
 `make check-unit` builds and runs the unit tests with ASan and UBSan.
 `make check` adds the program with a fake tundra-networkd and a D-Bus of its
-own; `tundra-askpass` by hand and from ssh, against a `sshd -i` of the test;
+own; `tundra-askpass` by hand and from ssh, against a `sshd -i` of the test; a
+fake coolbox, with its bar, its cards and its notice;
 with a test build of tundra-borealis next to it, the notices drawn and the
 compositors refused; and with one of tundra-sudo, `sudo -A`, as root.
 

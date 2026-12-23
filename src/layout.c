@@ -68,6 +68,18 @@ void layout_card(const struct layout_look *l, int nbody, int answers,
 		c->h = 2 * c->inset + c->number_h + 2 * k;
 	c->stripe_y = c->inset;
 	c->stripe_h = c->h - 2 * c->inset;
+	c->list_y = c->h;
+	c->row_h = 0;
+}
+
+void layout_bar(const struct layout_look *l, int rows, struct card_box *c) {
+	int k = l->k;
+	layout_card(l, 0, 1, c);
+	c->row_h = l->body_h + 2 * k;
+	c->list_y = c->answers_y + l->button_h + (rows > 0 ? 2 * k : 0);
+	if (rows > 0)
+		c->h = c->list_y + rows * c->row_h + c->inset;
+	c->stripe_h = c->h - 2 * c->inset;
 }
 
 int layout_stack(const int *heights, int n, int more_h, int *ys) {
