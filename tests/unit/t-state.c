@@ -65,15 +65,16 @@ static void asks(void) {
 	      "saying what, who, the order and the attempt");
 	CHECK(state_visible(&st, ids) == 2 && ids[0] == id,
 	      "before even the urgent alerts");
-	CHECK(state_type(&st, "x", 1) < 0 && !state_typing(&st),
+	CHECK(state_type(&st, "x", 1, &acts) < 0 && !state_typing(&st),
 	      "nothing is typed while it waits for Super + A");
 	acts.n = 0;
 	state_attend(&st, &acts);
 	CHECK(st.focus == id && has(ACT_FOCUS, NULL) && state_typing(&st),
 	      "Super + A takes the keyboard to it");
 	CHECK(state_answer(&st, 1, &acts) < 0, "where digits are no answers");
-	CHECK(state_type(&st, "hunter", 6) == 0 && state_type(&st, "22", 2) == 0 &&
-	          state_erase(&st) == 0 && !strcmp(st.field.text, "hunter2"),
+	CHECK(state_type(&st, "hunter", 6, &acts) == 0 &&
+	          state_type(&st, "22", 2, &acts) == 0 &&
+	          state_erase(&st, &acts) == 0 && !strcmp(st.field.text, "hunter2"),
 	      "what is typed goes to its field");
 	acts.n = 0;
 	CHECK(state_enter(&st, &acts) == 0 && act_of(ACT_ASK_SECRET) &&
@@ -95,7 +96,7 @@ static void asks(void) {
 	state_ask_gone(&st, 33, &acts);
 	CHECK(!state_item(&st, id2), "a client that goes takes its card");
 	state_attend(&st, &acts);
-	state_type(&st, "abc", 3);
+	state_type(&st, "abc", 3, &acts);
 	acts.n = 0;
 	state_escape(&st, &acts);
 	CHECK(act_of(ACT_ASK_CANCEL) && act_of(ACT_ASK_CANCEL)->src == 32 &&
@@ -104,7 +105,7 @@ static void asks(void) {
 
 	id = state_ask(&st, 34, &r, NULL);
 	state_attend(&st, &acts);
-	state_type(&st, "abc", 3);
+	state_type(&st, "abc", 3, &acts);
 	acts.n = 0;
 	state_lock(&st, 1, 0, &acts);
 	CHECK(!act_of(ACT_ASK_CANCEL) && has(ACT_UNFOCUS, NULL) && !st.field.len &&
@@ -117,7 +118,7 @@ static void asks(void) {
 	state_lock(&st, 0, 0, &acts);
 	CHECK(state_visible(&st, ids) == 2 && ids[0] == id, "it is back unlocked");
 	state_attend(&st, &acts);
-	state_type(&st, "abc", 3);
+	state_type(&st, "abc", 3, &acts);
 	acts.n = 0;
 	state_ask_gone(&st, 34, &acts);
 	CHECK(!st.field.len && has(ACT_UNFOCUS, NULL),
@@ -137,7 +138,7 @@ static void asks(void) {
 	          !strcmp(it->title, "a new server: localhost (::1)"),
 	      "a new server has its options, and no attempts");
 	state_attend(&st, &acts);
-	CHECK(state_type(&st, "y", 1) < 0, "and no field");
+	CHECK(state_type(&st, "y", 1, &acts) < 0, "and no field");
 	acts.n = 0;
 	CHECK(state_answer(&st, 1, &acts) == 0 && has(ACT_ASK_ANSWER, "yes") &&
 	          act_of(ACT_ASK_ANSWER)->src == 40,
@@ -228,7 +229,7 @@ static void windows(void) {
 	CHECK(state_field(&st, id, &shown) == NULL && !shown,
 	      "the field is empty until something is typed");
 	CHECK(state_reveal(&st, 1) == 1 && st.reveal, "Ctrl+R shows it");
-	state_type(&st, "secret", 6);
+	state_type(&st, "secret", 6, &acts);
 	CHECK(state_field(&st, id, &shown) == &st.field && shown &&
 	          field_chars(&st.field) == 6,
 	      "what is typed, while it is held");
@@ -239,7 +240,7 @@ static void windows(void) {
 	state_enter(&st, &acts);
 	field_wipe(&st.field);
 	unsigned next = state_ask(&st, 52, &r, &acts);
-	state_type(&st, "x", 1);
+	state_type(&st, "x", 1, &acts);
 	CHECK(st.focus == next && state_field(&st, next, &shown) && !shown,
 	      "the next card starts hidden");
 	acts.n = 0;
@@ -275,6 +276,313 @@ static void textless(void) {
 	state_textless(&st, 0, &acts);
 	CHECK(state_ask(&st, 62, &r, &acts) != 0 && st.nitems == 2,
 	      "with text again, they are");
+}
+
+static struct wire_list list_of(int n, const char *const *labels) {
+	struct wire_list l;
+	memset(&l, 0, sizeof(l));
+	for (l.n = 0; l.n < n; l.n++)
+		snprintf(l.label[l.n], sizeof(l.label[l.n]), "%s", labels[l.n]);
+	return l;
+}
+
+static int count(enum act_kind k) {
+	int n = 0;
+	for (int i = 0; i < acts.n; i++)
+		n += acts.a[i].kind == k;
+	return n;
+}
+
+static void bar(void) {
+	struct policy p;
+	struct wire_list l;
+	static const char *const names[] = {"devel/git", "mail", "devel/gitlab"};
+	unsigned ids[QUEUE_MAX];
+	size_t qn;
+	policy_default(&p);
+	state_init(&st, &p);
+	acts.n = 0;
+	unsigned id = state_bar(&st, 70, &acts);
+	const struct item *it = state_item(&st, id);
+	CHECK(id && it->origin == ORIGIN_BAR && st.focus == id &&
+	          has(ACT_FOCUS, NULL) && state_typing(&st),
+	      "the bar takes the keyboard as it comes out");
+	CHECK(act_of(ACT_BAR_QUERY) && act_of(ACT_BAR_QUERY)->src == 70 &&
+	          !strcmp(state_bar_query(&st, 70, &qn), "") && !qn &&
+	          it->bar.waiting == 1,
+	      "and asks coolbox for the names of an empty query");
+	CHECK(state_bar(&st, 71, &acts) == 0, "a second bar is refused");
+	l = list_of(3, names);
+	acts.n = 0;
+	CHECK(state_bar_list(&st, 70, &l, &acts) == 0 && it->bar.n == 3 &&
+	          !it->bar.waiting && !it->bar.pick && !acts.n,
+	      "its list comes, the first label chosen");
+	CHECK(state_move(&st, 1) == 1 && it->bar.pick == 1 &&
+	          state_move(&st, 5) == 1 && it->bar.pick == 2 &&
+	          state_move(&st, 1) == 0 && state_move(&st, -9) == 1 &&
+	          it->bar.pick == 0,
+	      "the arrows move within the list");
+	acts.n = 0;
+	CHECK(state_type(&st, "gi", 2, &acts) == 0 && count(ACT_BAR_QUERY) == 1 &&
+	          it->bar.waiting == 1 &&
+	          !strcmp(state_bar_query(&st, 70, &qn), "gi") && qn == 2,
+	      "what is typed is a query");
+	CHECK(state_type(&st, "\t", 1, &acts) < 0 && it->bar.qlen == 2,
+	      "never a control character");
+	CHECK(state_type(&st, "t", 1, &acts) == 0 && it->bar.waiting == 2,
+	      "each change a query of its own");
+	acts.n = 0;
+	CHECK(state_enter(&st, &acts) == 0 && !acts.n && state_item(&st, id) &&
+	          it->bar.want == WANT_TYPE,
+	      "Enter while a query is out waits for its list");
+	l = list_of(2, names);
+	CHECK(state_bar_list(&st, 70, &l, &acts) == 0 && state_item(&st, id) &&
+	          !act_of(ACT_BAR_PICK),
+	      "not for the one before");
+	l = list_of(1, names);
+	acts.n = 0;
+	CHECK(state_bar_list(&st, 70, &l, &acts) == 0 && !state_item(&st, id) &&
+	          act_of(ACT_BAR_PICK) && act_of(ACT_BAR_PICK)->reason == 0 &&
+	          !strcmp(act_of(ACT_BAR_PICK)->key, "type") &&
+	          act_of(ACT_BAR_PICK)->src == 70 && has(ACT_UNFOCUS, NULL) &&
+	          !st.focus,
+	      "but with that of the last query, it types the first label");
+
+	id = state_bar(&st, 72, &acts);
+	it = state_item(&st, id);
+	l = list_of(3, names);
+	state_bar_list(&st, 72, &l, &acts);
+	state_move(&st, 2);
+	acts.n = 0;
+	CHECK(state_tab(&st, &acts) == 0 && act_of(ACT_BAR_PICK)->reason == 2 &&
+	          !strcmp(act_of(ACT_BAR_PICK)->key, "copy") &&
+	          !state_item(&st, id),
+	      "Tab copies the label chosen");
+
+	id = state_bar(&st, 73, &acts);
+	it = state_item(&st, id);
+	l = list_of(0, names);
+	state_bar_list(&st, 73, &l, &acts);
+	acts.n = 0;
+	CHECK(state_enter(&st, &acts) < 0 && state_tab(&st, &acts) < 0 &&
+	          state_item(&st, id) && !acts.n,
+	      "with no label, Enter and Tab do nothing");
+	state_type(&st, "x", 1, &acts);
+	state_tab(&st, &acts);
+	acts.n = 0;
+	state_bar_list(&st, 73, &l, &acts);
+	CHECK(state_item(&st, id) && !acts.n && it->bar.want == WANT_NONE,
+	      "nor a Tab that waited for a list with none");
+	acts.n = 0;
+	CHECK(state_erase(&st, &acts) == 0 && count(ACT_BAR_QUERY) == 1 &&
+	          !it->bar.qlen && state_erase(&st, &acts) < 0,
+	      "Backspace is a query too");
+	acts.n = 0;
+	state_escape(&st, &acts);
+	CHECK(act_of(ACT_ASK_CANCEL) && act_of(ACT_ASK_CANCEL)->src == 73 &&
+	          has(ACT_UNFOCUS, NULL) && !state_item(&st, id),
+	      "Esc cancels the bar");
+
+	id = state_bar(&st, 74, &acts);
+	acts.n = 0;
+	l = list_of(1, names);
+	state_bar_list(&st, 74, &l, &acts);
+	CHECK(state_bar_list(&st, 74, &l, &acts) < 0 && act_of(ACT_ASK_CANCEL) &&
+	          !state_item(&st, id),
+	      "a list nobody asked for ends it");
+
+	struct ask r = root(800);
+	unsigned card = state_ask(&st, 75, &r, &acts);
+	state_attend(&st, &acts);
+	acts.n = 0;
+	id = state_bar(&st, 76, &acts);
+	CHECK(id && st.focus == card && !has(ACT_FOCUS, NULL),
+	      "with another card typed into, the bar waits for Super + A");
+	state_escape(&st, &acts);
+	acts.n = 0;
+	state_attend(&st, &acts);
+	CHECK(st.focus == id && state_typing(&st), "and gets it");
+	acts.n = 0;
+	state_lock(&st, 1, 0, &acts);
+	CHECK(state_item(&st, id) && !st.focus && state_visible(&st, ids) == 0 &&
+	          !act_of(ACT_ASK_CANCEL),
+	      "the lock hides it without cancelling");
+	state_lock(&st, 0, 0, &acts);
+	CHECK(state_visible(&st, ids) == 1 && ids[0] == id && !st.focus,
+	      "back unlocked, waiting for Super + A");
+	state_attend(&st, &acts);
+	state_type(&st, "gi", 2, &acts);
+	state_enter(&st, &acts);
+	acts.n = 0;
+	state_lock(&st, 1, 0, &acts);
+	state_lock(&st, 0, 0, &acts);
+	l = list_of(1, names);
+	state_bar_list(&st, 76, &l, &acts);
+	state_bar_list(&st, 76, &l, &acts);
+	CHECK(!act_of(ACT_BAR_PICK) && state_item(&st, id) &&
+	          !state_item(&st, id)->bar.waiting,
+	      "an Enter that waited does not pick past the lock");
+	acts.n = 0;
+	CHECK(state_click(&st, id, 2, &acts) < 0 &&
+	          state_click(&st, id, 1, &acts) == 0 &&
+	          act_of(ACT_BAR_PICK)->reason == 0 &&
+	          !strcmp(act_of(ACT_BAR_PICK)->key, "type") &&
+	          !state_item(&st, id),
+	      "a click on a label types it");
+
+	id = state_bar(&st, 77, &acts);
+	acts.n = 0;
+	CHECK(state_click(&st, id, 1, &acts) < 0 && state_item(&st, id),
+	      "never while a query is out");
+	state_ask_gone(&st, 77, &acts);
+	CHECK(!state_item(&st, id), "coolbox going takes the bar");
+	acts.n = 0;
+	state_textless(&st, 1, &acts);
+	CHECK(state_bar(&st, 78, &acts) == 0, "without text there is no bar");
+}
+
+static void coolbox_cards(void) {
+	struct policy p;
+	struct ask a;
+	policy_default(&p);
+	state_init(&st, &p);
+	static const struct {
+		enum ask_kind kind;
+		enum ask_answer answer;
+		int attempt, attempts;
+		const char *title, *body;
+	} rows[] = {
+	    {ASK_BRANCH, ANSWER_FIELD, 2, 3, "the password of branch devel",
+	     "attempt 2 of 3\ncoolbox"},
+	    {ASK_BRANCH_PIN, ANSWER_FIELD, 1, 3, "the PIN of branch devel",
+	     "attempt 1 of 3\ncoolbox"},
+	    {ASK_RECOVERY, ANSWER_FIELD, 0, 0, "the recovery code of branch devel",
+	     "coolbox"},
+	    {ASK_USB, ANSWER_WAIT, 0, 0, "mount the USB of branch devel",
+	     "coolbox"},
+	};
+	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+		memset(&a, 0, sizeof(a));
+		a.kind = rows[i].kind;
+		a.answer = rows[i].answer;
+		a.attempt = rows[i].attempt;
+		a.attempts = rows[i].attempts;
+		a.asker = 900;
+		snprintf(a.what, sizeof(a.what), "devel");
+		snprintf(a.who, sizeof(a.who), "coolbox");
+		unsigned id = state_ask(&st, 80 + (unsigned)i, &a, NULL);
+		const struct item *it = state_item(&st, id);
+		CHECK(id && !strcmp(it->title, rows[i].title) &&
+		          !strcmp(it->body, rows[i].body) &&
+		          it->ask.attempt == rows[i].attempt,
+		      rows[i].title);
+	}
+	memset(&a, 0, sizeof(a));
+	a.kind = ASK_BRANCH;
+	a.answer = ANSWER_FIELD;
+	a.attempt = 1;
+	a.attempts = 3;
+	a.asker = 900;
+	unsigned again = state_ask(&st, 90, &a, NULL);
+	CHECK(state_item(&st, again)->ask.attempt == 1,
+	      "coolbox counts its attempts, not flare");
+
+	state_init(&st, &p);
+	a.kind = ASK_BRANCH_PIN;
+	a.input = INPUT_DIGITS;
+	unsigned id = state_ask(&st, 91, &a, NULL);
+	state_attend(&st, &acts);
+	CHECK(state_type(&st, "12", 2, &acts) == 0 &&
+	          state_type(&st, "a", 1, &acts) < 0 &&
+	          !strcmp(st.field.text, "12"),
+	      "a PIN takes only digits");
+	acts.n = 0;
+	state_enter(&st, &acts);
+	CHECK(act_of(ACT_ASK_SECRET) && act_of(ACT_ASK_SECRET)->src == 91 &&
+	          !state_item(&st, id),
+	      "and gives them as any password");
+	field_wipe(&st.field);
+
+	memset(&a, 0, sizeof(a));
+	a.kind = ASK_RECOVERY;
+	a.answer = ANSWER_FIELD;
+	a.input = INPUT_WORDS;
+	id = state_ask(&st, 95, &a, NULL);
+	state_attend(&st, &acts);
+	state_type(&st, "abacus", 6, &acts);
+	state_type(&st, " ", 1, &acts);
+	acts.n = 0;
+	state_enter(&st, &acts);
+	CHECK(act_of(ACT_ASK_SECRET) && !strcmp(st.field.text, "abacus") &&
+	          st.field.len == 6,
+	      "a code is given without the space that ends it");
+	field_wipe(&st.field);
+
+	memset(&a, 0, sizeof(a));
+	a.kind = ASK_USB;
+	a.answer = ANSWER_WAIT;
+	a.asker = 900;
+	a.npids = 1;
+	a.pids[0] = 900;
+	state_window(&st, 900);
+	acts.n = 0;
+	id = state_ask(&st, 92, &a, &acts);
+	CHECK(st.focus == id && !state_typing(&st),
+	      "a USB card takes the keyboard like any card, with no field");
+	acts.n = 0;
+	CHECK(state_answer(&st, 1, &acts) < 0 && state_type(&st, "x", 1, &acts) < 0,
+	      "nothing to answer or type");
+	state_escape(&st, &acts);
+	CHECK(act_of(ACT_ASK_CANCEL) && act_of(ACT_ASK_CANCEL)->src == 92 &&
+	          !state_item(&st, id),
+	      "Esc says no");
+	state_window(&st, 0);
+	id = state_ask(&st, 93, &a, &acts);
+	acts.n = 0;
+	state_attend(&st, &acts);
+	CHECK(st.focus == id && !act_of(ACT_ASK_CANCEL),
+	      "Super + A takes the keyboard to it, not closes it");
+	acts.n = 0;
+	state_ask_gone(&st, 93, &acts);
+	CHECK(!state_item(&st, id) && has(ACT_UNFOCUS, NULL) &&
+	          !act_of(ACT_ASK_CANCEL),
+	      "and DONE takes it with no answer");
+}
+
+static void notes(void) {
+	struct policy p;
+	char why[128];
+	unsigned ids[QUEUE_MAX];
+	static const char rules[] = "dbus {\n\tlife = 5\n\tlocked = hide\n}\n"
+	                            "program {\n\texe = /usr/bin/coolbox\n"
+	                            "\tcolors = accent warn\n}\n";
+	CHECK(policy_parse(rules, sizeof(rules) - 1, &p, why, sizeof(why)) == 0,
+	      "a policy for the notices of coolbox");
+	state_init(&st, &p);
+	unsigned id = state_note(&st, "/usr/bin/coolbox",
+	                         "the last copy of devel is 34 days old");
+	const struct item *it = state_item(&st, id);
+	const struct notice *q = queue_find(&st.queue, id);
+	CHECK(
+	    id && it->origin == ORIGIN_NOTE && !strcmp(it->title, "coolbox") &&
+	        !strcmp(it->body, "the last copy of devel is 34 days old") &&
+	        !q->urgent && !q->noptions && q->life_ms == 5000 &&
+	        !strcmp(q->color, "accent"),
+	    "a notice of coolbox is one of D-Bus of normal weight, by its policy");
+	id = state_note(&st, "/usr/bin/coolbox", "two\nl\x1bines");
+	CHECK(
+	    !strcmp(state_item(&st, id)->body, "marked: control\ntwo\nl\\x1Bines"),
+	    "its lines through tundra-libsafetext, marked if they need it");
+	acts.n = 0;
+	state_lock(&st, 1, 0, &acts);
+	CHECK(state_visible(&st, ids) == 0, "hidden over the lock as D-Bus is");
+	state_lock(&st, 0, 0, &acts);
+	acts.n = 0;
+	state_attend(&st, &acts);
+	CHECK(st.nitems == 1 && !acts.n, "Super + A closes it, telling no one");
+	state_shown(&st, 0);
+	state_expire(&st, 5000, &acts);
+	CHECK(!st.nitems && !acts.n, "and its life ends it the same way");
 }
 
 int main(void) {
@@ -388,5 +696,8 @@ int main(void) {
 	asks();
 	windows();
 	textless();
+	bar();
+	coolbox_cards();
+	notes();
 	return test_summary();
 }

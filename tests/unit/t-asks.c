@@ -12,8 +12,9 @@
 
 static struct asks q;
 static struct ask got;
-static unsigned asked, gone;
-static char sock[64];
+static struct wire_list listed;
+static unsigned asked, gone, barred, lists;
+static char sock[64], noted[WIRE_NOTE_MAX + 1];
 
 static void on_ask(void *d, unsigned client, const struct ask *a) {
 	(void)d;
@@ -26,7 +27,24 @@ static void on_gone(void *d, unsigned client) {
 	gone = client;
 }
 
-static const struct asks_events ev = {on_ask, on_gone, NULL};
+static void on_bar(void *d, unsigned client) {
+	(void)d;
+	barred = client;
+}
+
+static void on_list(void *d, unsigned client, const struct wire_list *l) {
+	(void)d;
+	lists = client;
+	listed = *l;
+}
+
+static void on_note(void *d, const char *text) {
+	(void)d;
+	snprintf(noted, sizeof(noted), "%s", text);
+}
+
+static const struct asks_events ev = {on_ask,  on_gone, on_bar,
+                                      on_list, on_note, NULL};
 
 static void turn(int ms) {
 	struct pollfd pf[ASKS_FDS];
@@ -60,6 +78,38 @@ static pid_t client(const char *msg, size_t len, int out, int wait) {
 	_exit(n > 0 ? 0 : 1);
 }
 
+static pid_t speaks(const char *const *lines, int out) {
+	pid_t pid = fork();
+	if (pid)
+		return pid;
+	struct sockaddr_un a = {.sun_family = AF_UNIX};
+	char buf[WIRE_MAX];
+	snprintf(a.sun_path, sizeof(a.sun_path), "%s", sock);
+	int fd = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+	if (connect(fd, (struct sockaddr *)&a, sizeof(a)) < 0)
+		_exit(3);
+	for (; *lines; lines++) {
+		if (**lines == '>') {
+			size_t n = strlen(*lines + 1);
+			if (send(fd, *lines + 1, n, 0) != (ssize_t)n)
+				_exit(3);
+			continue;
+		}
+		ssize_t n = recv(fd, buf, sizeof(buf), 0);
+		if (n < 0 || write(out, n ? buf : "EOF", n ? (size_t)n : 3) < 0 ||
+		    write(out, "|", 1) != 1)
+			_exit(4);
+	}
+	_exit(0);
+}
+
+static const char *heard(int fd) {
+	static char buf[WIRE_MAX + 1];
+	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	buf[n > 0 ? n : 0] = '\0';
+	return buf;
+}
+
 static int ended(pid_t pid) {
 	int status;
 	return waitpid(pid, &status, 0) == pid && WIFEXITED(status)
@@ -79,7 +129,7 @@ int main(void) {
 		return test_summary();
 	}
 	snprintf(sock, sizeof(sock), "%s/tundra-flare.socket", dir);
-	CHECK(asks_open(&q, sock, self) == 0 && stat(sock, &st) == 0 &&
+	CHECK(asks_open(&q, sock, self, NULL) == 0 && stat(sock, &st) == 0 &&
 	          S_ISSOCK(st.st_mode) && (st.st_mode & 0777) == 0600,
 	      "flare listens on a socket of its user alone");
 
@@ -115,7 +165,7 @@ int main(void) {
 	      "a client that goes before its answer is gone");
 
 	asks_close(&q);
-	CHECK(asks_open(&q, sock, "/usr/bin/tundra-askpass") == 0,
+	CHECK(asks_open(&q, sock, "/usr/bin/tundra-askpass", NULL) == 0,
 	      "the socket is taken again after flare ends");
 	asked = 0;
 	c = client(msg, (size_t)len, p[1], 1);
@@ -123,6 +173,7 @@ int main(void) {
 	      "a client that is not tundra-askpass asks for itself");
 	asks_answer(&q, asked, NULL, 0);
 	ended(c);
+	heard(p[0]);
 
 	asked = gone = 0;
 	c = client("TELL\nme", 7, p[1], 1);
@@ -130,6 +181,119 @@ int main(void) {
 		turn(50);
 	CHECK(ended(c) == 1 && !asked && !gone,
 	      "a broken request is closed with no card");
+	asks_close(&q);
+	CHECK(asks_open(&q, sock, "/usr/bin/tundra-askpass", self) == 0,
+	      "flare knows coolbox by its program");
+	static const char *const bar[] = {">BAR\n", "<", ">LIST\ngit\nmail",
+	                                  "<",      "<", NULL};
+	c = speaks(bar, p[1]);
+	CHECK(until(&barred), "coolbox asks for the bar");
+	CHECK(asks_query(&q, barred, "", 0) == 0 && until(&lists) &&
+	          lists == barred && listed.n == 2 &&
+	          !strcmp(listed.label[1], "mail"),
+	      "and answers what flare queries with its list");
+	CHECK(asks_query(&q, 999, "x", 1) < 0 && asks_pick(&q, 999, 0, 0) < 0,
+	      "only to a bar that is there");
+	CHECK(asks_pick(&q, barred, 1, 0) == 0 && ended(c) == 0,
+	      "the pick goes and the bar ends");
+	CHECK(!strcmp(heard(p[0]), "QUERY\n|PICK 2 type\n|EOF|"),
+	      "the query, the pick and nothing else");
+	CHECK(!gone, "a bar picked is not gone");
+
+	barred = lists = 0;
+	static const char *const unasked[] = {">BAR\n", ">TELL\n", "<", NULL};
+	c = speaks(unasked, p[1]);
+	until(&barred);
+	CHECK(until(&gone) && gone == barred && ended(c) == 0,
+	      "what is not a list ends the bar");
+	heard(p[0]);
+
+	static const char *const note[] = {">NOTE\nthe last copy is old", "<",
+	                                   NULL};
+	gone = 0;
+	c = speaks(note, p[1]);
+	for (int i = 0; i < 40 && !*noted; i++)
+		turn(50);
+	CHECK(!strcmp(noted, "the last copy is old") && ended(c) == 0 &&
+	          !strcmp(heard(p[0]), "EOF|") && !gone,
+	      "a notice of coolbox is shown, and flare hangs up");
+
+	asked = gone = 0;
+	static const char *const usb[] = {">ASK usb\nwork", ">DONE\n", "<", NULL};
+	c = speaks(usb, p[1]);
+	CHECK(until(&asked) && got.kind == ASK_USB && !strcmp(got.who, "coolbox") &&
+	          !strcmp(got.what, "work"),
+	      "coolbox asks for its USB");
+	CHECK(until(&gone) && gone == asked && ended(c) == 0,
+	      "and DONE takes its card");
+	heard(p[0]);
+
+	asked = gone = 0;
+	static const char *const pin[] = {">ASK pin\ncrypto\n2 3", "<", NULL};
+	c = speaks(pin, p[1]);
+	CHECK(until(&asked) && got.kind == ASK_BRANCH_PIN && got.attempt == 2,
+	      "and its PIN");
+	CHECK(asks_answer(&q, asked, "1234", 4) == 0 && ended(c) == 0,
+	      "answered as tundra-askpass is");
+	CHECK(!strcmp(heard(p[0]), "OK\n1234|"), "with OK and what was typed");
+
+	asked = barred = 0;
+	*noted = '\0';
+	static const char *const odd[] = {">LIST\ngit", "<", NULL};
+	c = speaks(odd, p[1]);
+	for (int i = 0; i < 10; i++)
+		turn(50);
+	CHECK(ended(c) == 0 && !lists && !barred,
+	      "a list nobody asked for is closed");
+	heard(p[0]);
+
+	asks_close(&q);
+	CHECK(asks_open(&q, sock, "/usr/bin/tundra-askpass", "/usr/bin/coolbox") ==
+	          0,
+	      "with another program");
+	static const char *const fake[] = {">BAR\n", "<", NULL};
+	c = speaks(fake, p[1]);
+	for (int i = 0; i < 10; i++)
+		turn(50);
+	CHECK(ended(c) == 0 && !barred, "the bar is refused");
+	c = speaks(note, p[1]);
+	for (int i = 0; i < 10; i++)
+		turn(50);
+	CHECK(ended(c) == 0 && !*noted, "and so is the notice");
+	asked = 0;
+	static const char *const card[] = {">ASK branch\ndevel\n1 3", "<", NULL};
+	c = speaks(card, p[1]);
+	CHECK(until(&asked) && got.kind == ASK_DECLARED,
+	      "and a card of a branch is only declared");
+	asks_answer(&q, asked, NULL, 0);
+	ended(c);
+	heard(p[0]);
+
+	static const struct {
+		enum asks_mode mode;
+		enum wire_kind kind;
+		int coolbox;
+		enum asks_step step;
+		const char *what;
+	} steps[] = {
+	    {CLIENT_NEW, WIRE_ASK, 0, STEP_ASK, "anyone asks for a card"},
+	    {CLIENT_NEW, WIRE_BAR, 1, STEP_BAR, "coolbox for the bar"},
+	    {CLIENT_NEW, WIRE_BAR, 0, STEP_END, "nobody else"},
+	    {CLIENT_NEW, WIRE_NOTE, 1, STEP_NOTE, "coolbox shows a notice"},
+	    {CLIENT_NEW, WIRE_NOTE, 0, STEP_END, "nobody else"},
+	    {CLIENT_NEW, WIRE_LIST, 1, STEP_END, "a list comes only to a bar"},
+	    {CLIENT_NEW, WIRE_DONE, 1, STEP_END, "DONE only to a USB"},
+	    {CLIENT_BAR, WIRE_LIST, 1, STEP_LIST, "a bar takes lists"},
+	    {CLIENT_BAR, WIRE_BAR, 1, STEP_END, "and nothing else"},
+	    {CLIENT_USB, WIRE_DONE, 1, STEP_END, "DONE ends the card of a USB"},
+	    {CLIENT_CARD, WIRE_ASK, 1, STEP_END, "a card is asked once"},
+	    {CLIENT_CARD, WIRE_LIST, 1, STEP_END, "and has no list"},
+	};
+	for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++)
+		CHECK(asks_step(steps[i].mode, steps[i].kind, steps[i].coolbox) ==
+		          steps[i].step,
+		      steps[i].what);
+
 	asks_close(&q);
 	CHECK(stat(sock, &st) < 0, "and the socket goes with flare");
 	rmdir(dir);

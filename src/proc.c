@@ -89,7 +89,8 @@ static int link_of(pid_t pid, struct link *l, int dir) {
 	return 0;
 }
 
-int proc_chain(int pidfd, const char *askpass, struct chain *c) {
+int proc_chain(int pidfd, const char *askpass, const char *coolbox,
+               struct chain *c) {
 	char exe[PATH_MAX];
 	struct link again;
 	pid_t pid = proc_pid_of(pidfd);
@@ -102,9 +103,10 @@ int proc_chain(int pidfd, const char *askpass, struct chain *c) {
 			ok = 0;
 		if (ok) {
 			cmdline_of(dir, l);
-			if (!i)
-				c->askpass = askpass && proc_exe(dir, exe, sizeof(exe)) == 0 &&
-				             peer_exe_is(exe, askpass);
+			if (!i && proc_exe(dir, exe, sizeof(exe)) == 0) {
+				c->askpass = askpass && peer_exe_is(exe, askpass);
+				c->coolbox = coolbox && peer_exe_is(exe, coolbox);
+			}
 			c->n++;
 			pid = l->ppid;
 		}

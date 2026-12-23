@@ -439,11 +439,11 @@ static void typed(xkb_keysym_t sym, xkb_keycode_t code, struct acts *acts) {
 	else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)
 		state_enter(s.st, acts);
 	else if (sym == XKB_KEY_BackSpace)
-		state_erase(s.st);
+		state_erase(s.st, acts);
 	else {
 		int n = xkb_state_key_get_utf8(s.xs, code, text, sizeof(text));
 		if (n > 0 && (size_t)n < sizeof(text))
-			state_type(s.st, text, (size_t)n);
+			state_type(s.st, text, (size_t)n, acts);
 		explicit_bzero(text, sizeof(text));
 	}
 }

@@ -18,8 +18,26 @@
 #define STATE_ASK_MARKED "warn"
 #define STATE_ASK_TEXT 1400
 #define STATE_ELLIPSIS "\xe2\x80\xa6"
+#define BAR_LABEL 160
 
-enum origin { ORIGIN_NETWORKD, ORIGIN_DBUS, ORIGIN_ASK };
+enum origin {
+	ORIGIN_NETWORKD,
+	ORIGIN_DBUS,
+	ORIGIN_ASK,
+	ORIGIN_BAR,
+	ORIGIN_NOTE
+};
+
+enum bar_want { WANT_NONE, WANT_TYPE, WANT_COPY };
+
+struct bar {
+	char query[WIRE_QUERY_MAX + 1];
+	size_t qlen;
+	char label[WIRE_LABELS][BAR_LABEL];
+	unsigned marks[WIRE_LABELS];
+	int n, pick, waiting;
+	enum bar_want want;
+};
 
 struct item {
 	unsigned id, src;
@@ -30,6 +48,7 @@ struct item {
 	char label[ALERT_OPTIONS][ALERT_TOKEN + 1];
 	int noptions, level;
 	struct ask ask;
+	struct bar bar;
 };
 
 enum act_kind {
@@ -40,7 +59,9 @@ enum act_kind {
 	ACT_UNFOCUS,
 	ACT_ASK_SECRET,
 	ACT_ASK_ANSWER,
-	ACT_ASK_CANCEL
+	ACT_ASK_CANCEL,
+	ACT_BAR_QUERY,
+	ACT_BAR_PICK
 };
 
 enum dbus_reason { DBUS_EXPIRED = 1, DBUS_DISMISSED = 2, DBUS_CLOSED = 3 };
@@ -98,10 +119,17 @@ void state_textless(struct state *st, int on, struct acts *out);
 unsigned state_ask(struct state *st, unsigned client, const struct ask *a,
                    struct acts *out);
 void state_ask_gone(struct state *st, unsigned client, struct acts *out);
+unsigned state_bar(struct state *st, unsigned client, struct acts *out);
+int state_bar_list(struct state *st, unsigned client, const struct wire_list *l,
+                   struct acts *out);
+const char *state_bar_query(const struct state *st, unsigned client, size_t *n);
+unsigned state_note(struct state *st, const char *exe, const char *text);
 int state_typing(const struct state *st);
-int state_type(struct state *st, const char *s, size_t n);
-int state_erase(struct state *st);
+int state_type(struct state *st, const char *s, size_t n, struct acts *out);
+int state_erase(struct state *st, struct acts *out);
 int state_enter(struct state *st, struct acts *out);
+int state_tab(struct state *st, struct acts *out);
+int state_move(struct state *st, int by);
 int state_reveal(struct state *st, int on);
 const struct field *state_field(const struct state *st, unsigned id,
                                 int *shown);

@@ -331,6 +331,62 @@ int chain_ssh(const char *prompt, struct ask *a) {
 	return host_prompt(prompt, a);
 }
 
+static const struct {
+	const char *hint;
+	enum ask_kind kind;
+	enum ask_answer answer;
+	enum field_input input;
+	int tries;
+} coolbox_asks[] = {
+    {"branch", ASK_BRANCH, ANSWER_FIELD, INPUT_TEXT, 1},
+    {"pin", ASK_BRANCH_PIN, ANSWER_FIELD, INPUT_DIGITS, 1},
+    {"recovery", ASK_RECOVERY, ANSWER_FIELD, INPUT_WORDS, 0},
+    {"usb", ASK_USB, ANSWER_WAIT, INPUT_TEXT, 0},
+};
+
+static int count(const char *s, size_t n, int *v) {
+	*v = 0;
+	if (!n || n > 2 || s[0] == '0')
+		return -1;
+	for (size_t i = 0; i < n; i++) {
+		if (s[i] < '0' || s[i] > '9')
+			return -1;
+		*v = *v * 10 + s[i] - '0';
+	}
+	return 0;
+}
+
+static int tries(const char *s, size_t n, struct ask *a) {
+	const char *sp = memchr(s, ' ', n);
+	if (!sp || count(s, (size_t)(sp - s), &a->attempt) < 0 ||
+	    count(sp + 1, (size_t)(s + n - sp - 1), &a->attempts) < 0 ||
+	    a->attempt > a->attempts || a->attempts > ASK_TRIES_MAX)
+		return -1;
+	return 0;
+}
+
+int chain_coolbox(const struct wire_ask *w, struct ask *a) {
+	size_t i = 0, n = strlen(w->prompt),
+	       kinds = sizeof(coolbox_asks) / sizeof(coolbox_asks[0]);
+	const char *p = w->prompt;
+	while (i < kinds && strcmp(w->hint, coolbox_asks[i].hint))
+		i++;
+	if (i == kinds)
+		return -1;
+	if (n && p[n - 1] == '\n')
+		n--;
+	const char *nl = memchr(p, '\n', n);
+	size_t branch = nl ? (size_t)(nl - p) : n;
+	if (!branch || (nl != NULL) != coolbox_asks[i].tries ||
+	    (nl && tries(nl + 1, n - branch - 1, a) < 0) ||
+	    copy(a->what, sizeof(a->what), p, branch) < 0)
+		return -1;
+	a->kind = coolbox_asks[i].kind;
+	a->answer = coolbox_asks[i].answer;
+	a->input = coolbox_asks[i].input;
+	return 0;
+}
+
 static int is_sudo(const struct chain *c, const struct link *l) {
 	return (!strcmp(l->comm, "sudo") || !strcmp(l->comm, "sudoedit")) &&
 	       l->uid[0] == c->self && (l->uid[1] == 0 || l->uid[2] == 0);
@@ -386,6 +442,10 @@ static int ask_of(const struct chain *c, const struct wire_ask *w,
 	a->asker_start = asker->start;
 	for (int i = 0; i < c->n; i++)
 		a->pids[a->npids++] = c->l[i].pid;
+	if (c->coolbox) {
+		snprintf(a->who, sizeof(a->who), "%s", ASK_COOLBOX);
+		return chain_coolbox(w, a);
+	}
 	a->answer = !strcmp(w->hint, "none")      ? ANSWER_NONE
 	            : !strcmp(w->hint, "confirm") ? ANSWER_OPTIONS
 	                                          : ANSWER_FIELD;
@@ -432,6 +492,14 @@ const char *chain_kind(enum ask_kind k) {
 		return "host";
 	case ASK_DECLARED:
 		return "declared";
+	case ASK_BRANCH:
+		return "branch";
+	case ASK_BRANCH_PIN:
+		return "branch-pin";
+	case ASK_RECOVERY:
+		return "recovery";
+	case ASK_USB:
+		return "usb";
 	}
 	return "unknown";
 }

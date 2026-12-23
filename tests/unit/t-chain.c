@@ -269,8 +269,88 @@ static void cards(void) {
 	CHECK(ask("", "x") < 0, "and with no chain, nobody does");
 }
 
+static void coolbox(void) {
+	static const struct {
+		const char *hint, *prompt;
+		int ok;
+		enum ask_kind kind;
+		enum ask_answer answer;
+		enum field_input input;
+		const char *what;
+		int attempt, attempts;
+		const char *desc;
+	} rows[] = {
+	    {"branch", "devel\n1 3", 1, ASK_BRANCH, ANSWER_FIELD, INPUT_TEXT,
+	     "devel", 1, 3,
+	     "coolbox asks the password of a branch, at its attempt"},
+	    {"branch", "devel/work\n2 3\n", 1, ASK_BRANCH, ANSWER_FIELD, INPUT_TEXT,
+	     "devel/work", 2, 3,
+	     "of one inside another, with a new line at the end"},
+	    {"pin", "crypto\n3 3", 1, ASK_BRANCH_PIN, ANSWER_FIELD, INPUT_DIGITS,
+	     "crypto", 3, 3, "its PIN, in a field of digits"},
+	    {"pin", "crypto\n1 1", 1, ASK_BRANCH_PIN, ANSWER_FIELD, INPUT_DIGITS,
+	     "crypto", 1, 1, "the one of the day after three failures"},
+	    {"recovery", "crypto", 1, ASK_RECOVERY, ANSWER_FIELD, INPUT_WORDS,
+	     "crypto", 0, 0, "its recovery code, in a field of words"},
+	    {"usb", "work\n", 1, ASK_USB, ANSWER_WAIT, INPUT_TEXT, "work", 0, 0,
+	     "its USB, with no field"},
+	    {"branch", "devel", 0, 0, 0, 0, NULL, 0, 0,
+	     "a password always says the attempt"},
+	    {"recovery", "crypto\n1 3", 0, 0, 0, 0, NULL, 0, 0,
+	     "a code never does"},
+	    {"usb", "work\n1 1", 0, 0, 0, 0, NULL, 0, 0, "nor a USB"},
+	    {"branch", "devel\n4 3", 0, 0, 0, 0, NULL, 0, 0,
+	     "an attempt past the last is refused"},
+	    {"branch", "devel\n0 3", 0, 0, 0, 0, NULL, 0, 0,
+	     "and one before the first"},
+	    {"branch", "devel\n01 3", 0, 0, 0, 0, NULL, 0, 0,
+	     "or written with a zero"},
+	    {"branch", "devel\n1 100", 0, 0, 0, 0, NULL, 0, 0, "or past 99"},
+	    {"branch", "devel\n1  3", 0, 0, 0, 0, NULL, 0, 0, "or with two spaces"},
+	    {"branch", "devel\n1 3\nx", 0, 0, 0, 0, NULL, 0, 0,
+	     "and nothing after it"},
+	    {"branch", "\n1 3", 0, 0, 0, 0, NULL, 0, 0, "a branch has a name"},
+	    {"usb", "", 0, 0, 0, 0, NULL, 0, 0, "always"},
+	    {"", "devel", 0, 0, 0, 0, NULL, 0, 0,
+	     "coolbox never asks with no hint"},
+	    {"confirm", "devel", 0, 0, 0, 0, NULL, 0, 0, "nor with one of ssh"},
+	};
+	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+		start(0);
+		c.coolbox = 1;
+		LINK("coolbox", ME, ME, "/usr/bin/coolbox\0daemon\0--password-fd\0003");
+		LINK("tundra-icegate", ME, ME, "tundra-icegate");
+		int r = ask(rows[i].hint, rows[i].prompt);
+		CHECK(rows[i].ok ? r == 0 && a.kind == rows[i].kind &&
+		                       a.answer == rows[i].answer &&
+		                       a.input == rows[i].input &&
+		                       !strcmp(a.what, rows[i].what) &&
+		                       a.attempt == rows[i].attempt &&
+		                       a.attempts == rows[i].attempts
+		                 : r < 0,
+		      rows[i].desc);
+	}
+	start(0);
+	c.coolbox = 1;
+	LINK("coolbox", ME, ME, "/usr/bin/coolbox\0bar");
+	LINK("tundra-borealis", ME, ME, "tundra-borealis");
+	CHECK(ask("branch", "w\xd0\xbe\xd0\xb3k\n1 3") == 0 &&
+	          !strcmp(a.who, "coolbox") && !*a.order && !*a.detail &&
+	          a.asker == 4000 && a.npids == 2 && a.marks == TSAFETEXT_MIXED,
+	      "the card says coolbox, not who ran it, nor its order");
+	CHECK(ask("branch", "a\x1b[2Jb\n1 3") == 0 &&
+	          !strcmp(a.what, "a\\x1B[2Jb") && a.marks == TSAFETEXT_CONTROL,
+	      "and its branch through tundra-libsafetext");
+	start(1);
+	LINK("vault", ME, ME, "vault");
+	CHECK(ask("branch", "devel\n1 3") == 0 && a.kind == ASK_DECLARED &&
+	          !strcmp(a.who, "vault"),
+	      "another program asking for a branch only declares");
+}
+
 int main(void) {
 	parsing();
+	coolbox();
 	sudo_args();
 	ssh_text();
 	cards();

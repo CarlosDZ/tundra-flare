@@ -8,14 +8,28 @@ void field_wipe(struct field *f) {
 	f->owner = 0;
 }
 
-int field_type(struct field *f, const char *s, size_t n) {
+static int allowed(enum field_input in, char c, char before) {
+	switch (in) {
+	case INPUT_DIGITS:
+		return c >= '0' && c <= '9';
+	case INPUT_WORDS:
+		return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' ||
+		       (c == ' ' && before && before != ' ');
+	case INPUT_TEXT:
+		break;
+	}
+	return (unsigned char)c >= 0x20 && c != 0x7f;
+}
+
+int field_type(struct field *f, enum field_input in, const char *s, size_t n) {
 	if (f->len + n > FIELD_MAX)
 		return -1;
 	for (size_t i = 0; i < n; i++)
-		if ((unsigned char)s[i] < 0x20 || s[i] == 0x7f)
+		if (!allowed(in, s[i], i ? s[i - 1] : f->len ? f->text[f->len - 1] : 0))
 			return -1;
-	memcpy(f->text + f->len, s, n);
-	f->len += n;
+	for (size_t i = 0; i < n; i++)
+		f->text[f->len++] =
+		    in == INPUT_WORDS && s[i] >= 'A' && s[i] <= 'Z' ? s[i] + 32 : s[i];
 	return 0;
 }
 

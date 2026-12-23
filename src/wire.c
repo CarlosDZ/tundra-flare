@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 
 #include "wire.h"
@@ -77,4 +78,83 @@ int wire_reply_decode(const char *msg, size_t len, const char **secret,
 	*secret = msg + 3;
 	*n = len - 3;
 	return 1;
+}
+
+static int starts(const char *msg, size_t len, const char *head) {
+	size_t n = strlen(head);
+	return len >= n && !memcmp(msg, head, n);
+}
+
+static int exactly(const char *msg, size_t len, const char *s) {
+	return len == strlen(s) && !memcmp(msg, s, len);
+}
+
+enum wire_kind wire_kind(const char *msg, size_t len) {
+	if (!len || memchr(msg, '\0', len))
+		return WIRE_BAD;
+	if (starts(msg, len, "ASK\n") || starts(msg, len, "ASK "))
+		return WIRE_ASK;
+	if (exactly(msg, len, "BAR\n"))
+		return WIRE_BAR;
+	if (exactly(msg, len, "DONE\n"))
+		return WIRE_DONE;
+	if (starts(msg, len, "NOTE\n"))
+		return WIRE_NOTE;
+	if (starts(msg, len, "LIST\n"))
+		return WIRE_LIST;
+	return WIRE_BAD;
+}
+
+int wire_list_decode(const char *msg, size_t len, struct wire_list *l) {
+	memset(l, 0, sizeof(*l));
+	if (wire_kind(msg, len) != WIRE_LIST)
+		return -1;
+	const char *p = msg + 5, *end = msg + len;
+	if (end > p && end[-1] == '\n')
+		end--;
+	while (p < end) {
+		const char *nl = memchr(p, '\n', (size_t)(end - p));
+		size_t n = (size_t)((nl ? nl : end) - p);
+		if (!n || n > WIRE_LABEL_MAX || l->n == WIRE_LABELS) {
+			memset(l, 0, sizeof(*l));
+			return -1;
+		}
+		memcpy(l->label[l->n++], p, n);
+		p += n + (nl ? 1 : 0);
+		if (nl && p == end) {
+			memset(l, 0, sizeof(*l));
+			return -1;
+		}
+	}
+	return l->n;
+}
+
+int wire_note_decode(const char *msg, size_t len, char *text, size_t size) {
+	if (wire_kind(msg, len) != WIRE_NOTE)
+		return -1;
+	size_t n = len - 5;
+	if (n && msg[len - 1] == '\n')
+		n--;
+	if (!n || n > WIRE_NOTE_MAX || n >= size)
+		return -1;
+	memcpy(text, msg + 5, n);
+	text[n] = '\0';
+	return (int)n;
+}
+
+int wire_query_encode(const char *text, size_t n, char *out, size_t size) {
+	if (n > WIRE_QUERY_MAX || 6 + n > size || memchr(text, '\n', n) ||
+	    memchr(text, '\0', n))
+		return -1;
+	memcpy(out, "QUERY\n", 6);
+	memcpy(out + 6, text, n);
+	return (int)(6 + n);
+}
+
+int wire_pick_encode(int n, int copy, char *out, size_t size) {
+	if (n < 0 || n >= WIRE_LABELS)
+		return -1;
+	int k = snprintf(out, size, "PICK %d %s\n", n + WIRE_PICK_BASE,
+	                 copy ? "copy" : "type");
+	return k > 0 && (size_t)k < size ? k : -1;
 }

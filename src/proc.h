@@ -13,6 +13,7 @@ int proc_status(int dir, struct peer_proc *p);
 pid_t proc_pid_of(int pidfd);
 int proc_exe(int dir, char *buf, size_t size);
 int proc_alive(int pidfd);
-int proc_chain(int pidfd, const char *askpass, struct chain *c);
+int proc_chain(int pidfd, const char *askpass, const char *coolbox,
+               struct chain *c);
 
 #endif

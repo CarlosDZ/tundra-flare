@@ -23,6 +23,7 @@
 #define BOREALIS_PATH "/usr/bin/tundra-borealis"
 #define SESSION_NAME "tundra-icegate"
 #define ASKPASS_PATH "/usr/bin/tundra-askpass"
+#define COOLBOX_PATH "/usr/bin/coolbox"
 #define ASKS_NAME "tundra-flare.socket"
 #define FILE_MAX (1 << 16)
 
@@ -120,6 +121,29 @@ static void on_ask(void *data, unsigned client, const struct ask *a) {
 	f.dirty = 1;
 }
 
+static void on_bar(void *data, unsigned client) {
+	struct acts acts = {.n = 0};
+	(void)data;
+	if (!state_bar(&f.st, client, &acts))
+		asks_answer(&f.asks, client, NULL, 0);
+	apply(&acts);
+	f.dirty = 1;
+}
+
+static void on_list(void *data, unsigned client, const struct wire_list *l) {
+	struct acts acts = {.n = 0};
+	(void)data;
+	state_bar_list(&f.st, client, l, &acts);
+	apply(&acts);
+	f.dirty = 1;
+}
+
+static void on_note(void *data, const char *text) {
+	(void)data;
+	state_note(&f.st, f.asks.coolbox, text);
+	f.dirty = 1;
+}
+
 static void on_gone(void *data, unsigned client) {
 	struct acts acts = {.n = 0};
 	(void)data;
@@ -140,6 +164,13 @@ static void apply(const struct acts *acts) {
 			asks_answer(&f.asks, a->src, a->key, strlen(a->key));
 		else if (a->kind == ACT_ASK_CANCEL)
 			asks_answer(&f.asks, a->src, NULL, 0);
+		else if (a->kind == ACT_BAR_QUERY) {
+			size_t n;
+			const char *q = state_bar_query(&f.st, a->src, &n);
+			if (q)
+				asks_query(&f.asks, a->src, q, n);
+		} else if (a->kind == ACT_BAR_PICK)
+			asks_pick(&f.asks, a->src, a->reason, !strcmp(a->key, "copy"));
 		else if (a->kind == ACT_DBUS_CLOSED || a->kind == ACT_DBUS_ACTION) {
 			if (f.notify)
 				notify_emit(f.notify, a);
@@ -166,15 +197,32 @@ static void show(void) {
 			       a->who, a->attempt, a->attempts, a->what, a->detail,
 			       a->order);
 			if (a->answer == ANSWER_FIELD)
-				printf("field %zu%s\n", fl ? field_chars(fl) : 0,
-				       shown ? " shown" : "");
+				printf("field %zu%s%s\n", fl ? field_chars(fl) : 0,
+				       shown ? " shown" : "",
+				       a->input == INPUT_DIGITS  ? " digits"
+				       : a->input == INPUT_WORDS ? " words"
+				                                 : "");
 			else
-				printf("%s\n", a->answer == ANSWER_OPTIONS ? "yes,no" : "none");
+				printf("%s\n", a->answer == ANSWER_OPTIONS ? "yes,no"
+				               : a->answer == ANSWER_WAIT  ? "wait"
+				                                           : "none");
+			continue;
+		}
+		if (it->origin == ORIGIN_BAR) {
+			const struct bar *b = &it->bar;
+			printf("bar %u waiting %d pick %d %s|", it->id, b->waiting,
+			       b->pick + 1, b->query);
+			for (int k = 0; k < b->n; k++)
+				printf("%s%s%s", k ? "," : "", b->label[k],
+				       b->marks[k] ? "!" : "");
+			printf("\n");
 			continue;
 		}
 		printf("notice %u %s %d %s %s|%s|", it->id,
-		       it->origin == ORIGIN_NETWORKD ? "networkd" : "dbus", q->weight,
-		       q->color, it->title, it->body);
+		       it->origin == ORIGIN_NETWORKD ? "networkd"
+		       : it->origin == ORIGIN_NOTE   ? "note"
+		                                     : "dbus",
+		       q->weight, q->color, it->title, it->body);
 		for (int k = 0; k < it->noptions; k++)
 			printf("%s%s", k ? "," : "", it->label[k]);
 		printf("\n");
@@ -192,11 +240,15 @@ static void command(const char *line) {
 	else if (!strcmp(line, "escape"))
 		state_escape(&f.st, &acts);
 	else if (!strncmp(line, "type ", 5))
-		state_type(&f.st, line + 5, strlen(line + 5));
+		state_type(&f.st, line + 5, strlen(line + 5), &acts);
 	else if (!strcmp(line, "erase"))
-		state_erase(&f.st);
+		state_erase(&f.st, &acts);
 	else if (!strcmp(line, "enter"))
 		state_enter(&f.st, &acts);
+	else if (!strcmp(line, "tab"))
+		state_tab(&f.st, &acts);
+	else if (!strcmp(line, "up") || !strcmp(line, "down"))
+		state_move(&f.st, line[0] == 'u' ? -1 : 1);
 	else if (!strcmp(line, "reveal") || !strcmp(line, "hide"))
 		state_reveal(&f.st, line[0] == 'r');
 	else if (sscanf(line, "window %d", &n) == 1)
@@ -238,13 +290,14 @@ static void open_asks(void) {
 	snprintf(path, sizeof(path), "/run/user/%u/%s", (unsigned)getuid(),
 	         ASKS_NAME);
 	if (asks_open(&f.asks, setting("FLARE_ASKPASS", path),
-	              setting("FLARE_ASKPASS_EXE", ASKPASS_PATH)) < 0)
+	              setting("FLARE_ASKPASS_EXE", ASKPASS_PATH),
+	              setting("FLARE_COOLBOX_EXE", COOLBOX_PATH)) < 0)
 		fprintf(stderr, "tundra-flare: no credentials window\n");
 }
 
 static int run(void) {
 	struct policy p;
-	struct asks_events ev = {on_ask, on_gone, NULL};
+	struct asks_events ev = {on_ask, on_gone, on_bar, on_list, on_note, NULL};
 	int wl = -1;
 #ifdef FLARE_TEST
 	f.headless = getenv("FLARE_HEADLESS") != NULL;

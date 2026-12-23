@@ -238,7 +238,7 @@ int main(void) {
 	unsigned ask = state_ask(&st, 9, &a, NULL);
 	struct acts acts2 = {.n = 0};
 	state_attend(&st, &acts2);
-	state_type(&st, "secret", 6);
+	state_type(&st, "secret", 6, &acts2);
 	it = last(&st, ask, &color);
 	v = (struct card_view){it, color, 1, 0, 0, NULL, 0};
 	v.field = state_field(&st, ask, &v.shown);

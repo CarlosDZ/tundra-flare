@@ -24,6 +24,11 @@ static struct item *find_src(struct state *st, enum origin o, unsigned src) {
 	return NULL;
 }
 
+static struct item *find_client(struct state *st, unsigned client) {
+	struct item *it = find_src(st, ORIGIN_ASK, client);
+	return it ? it : find_src(st, ORIGIN_BAR, client);
+}
+
 const struct item *state_item(const struct state *st, unsigned id) {
 	return find((struct state *)st, id);
 }
@@ -61,6 +66,13 @@ static void push(struct acts *out, enum act_kind k, const struct item *it,
 	}
 	if (key)
 		snprintf(a->key, sizeof(a->key), "%s", key);
+}
+
+static void cancel(struct state *st, struct item *it, struct acts *out) {
+	push(out, ACT_ASK_CANCEL, it, 0, NULL);
+	if (st->focus == it->id)
+		push(out, ACT_UNFOCUS, NULL, 0, NULL);
+	drop(st, it->id);
 }
 
 static struct item *add(struct state *st, const struct notice *n) {
@@ -216,9 +228,23 @@ static void ask_texts(struct item *it) {
 	case ASK_DECLARED:
 		snprintf(t, sizeof(t), "declared by %s", a->who);
 		break;
+	case ASK_BRANCH:
+		snprintf(t, sizeof(t), "the password of branch %s", a->what);
+		break;
+	case ASK_BRANCH_PIN:
+		snprintf(t, sizeof(t), "the PIN of branch %s", a->what);
+		break;
+	case ASK_RECOVERY:
+		snprintf(t, sizeof(t), "the recovery code of branch %s", a->what);
+		break;
+	case ASK_USB:
+		snprintf(t, sizeof(t), "mount the USB of branch %s", a->what);
+		break;
 	}
 	set(it->title, sizeof(it->title), t);
-	if (a->kind == ASK_HOST) {
+	if (a->kind >= ASK_BRANCH) {
+		snprintf(t, sizeof(t), "%s%s", first, a->who);
+	} else if (a->kind == ASK_HOST) {
 		int type = (int)strcspn(a->detail, " ");
 		const char *print = a->detail[type] ? a->detail + type + 1 : "";
 		snprintf(t, sizeof(t), "%s%s %.*s\n%s: %s", first, print, type,
@@ -243,15 +269,10 @@ static int takes(const struct state *st, const struct ask *a) {
 
 void state_textless(struct state *st, int on, struct acts *out) {
 	st->textless = on != 0;
-	for (int i = st->nitems - 1; on && i >= 0; i--) {
-		struct item *it = &st->item[i];
-		if (it->origin != ORIGIN_ASK)
-			continue;
-		push(out, ACT_ASK_CANCEL, it, 0, NULL);
-		if (st->focus == it->id)
-			push(out, ACT_UNFOCUS, NULL, 0, NULL);
-		drop(st, it->id);
-	}
+	for (int i = st->nitems - 1; on && i >= 0; i--)
+		if (st->item[i].origin == ORIGIN_ASK ||
+		    st->item[i].origin == ORIGIN_BAR)
+			cancel(st, &st->item[i], out);
 }
 
 unsigned state_ask(struct state *st, unsigned client, const struct ask *a,
@@ -264,8 +285,8 @@ unsigned state_ask(struct state *st, unsigned client, const struct ask *a,
 	n.urgent = 1;
 	n.weight = POLICY_WEIGHT_MAX;
 	n.noptions = a->answer == ANSWER_OPTIONS ? 2
-	             : a->answer == ANSWER_FIELD ? 1
-	                                         : 0;
+	             : a->answer == ANSWER_NONE  ? 0
+	                                         : 1;
 	n.life_ms = NOTICE_NEVER;
 	n.expires = NOTICE_NEVER;
 	snprintf(n.color, sizeof(n.color), "%s",
@@ -276,7 +297,7 @@ unsigned state_ask(struct state *st, unsigned client, const struct ask *a,
 	it->origin = ORIGIN_ASK;
 	it->src = client;
 	it->ask = *a;
-	if (a->attempts)
+	if (a->attempts && !a->attempt)
 		it->ask.attempt = attempt(st, a);
 	if (a->answer == ANSWER_OPTIONS) {
 		it->noptions = 2;
@@ -294,7 +315,7 @@ unsigned state_ask(struct state *st, unsigned client, const struct ask *a,
 }
 
 void state_ask_gone(struct state *st, unsigned client, struct acts *out) {
-	struct item *it = find_src(st, ORIGIN_ASK, client);
+	struct item *it = find_client(st, client);
 	if (!it)
 		return;
 	if (st->focus == it->id)
@@ -302,40 +323,242 @@ void state_ask_gone(struct state *st, unsigned client, struct acts *out) {
 	drop(st, it->id);
 }
 
-static struct item *typed_into(const struct state *st) {
+static struct item *focused(const struct state *st) {
 	struct item *it = st->focus ? find((struct state *)st, st->focus) : NULL;
-	if (!it || st->locked || it->origin != ORIGIN_ASK ||
-	    it->ask.answer != ANSWER_FIELD)
+	return it && !st->locked ? it : NULL;
+}
+
+static struct item *typed_into(const struct state *st) {
+	struct item *it = focused(st);
+	if (!it || it->origin != ORIGIN_ASK || it->ask.answer != ANSWER_FIELD)
 		return NULL;
 	return it;
 }
 
-int state_typing(const struct state *st) { return typed_into(st) != NULL; }
+static struct item *bar_in(const struct state *st) {
+	struct item *it = focused(st);
+	return it && it->origin == ORIGIN_BAR ? it : NULL;
+}
 
-int state_type(struct state *st, const char *s, size_t n) {
-	struct item *it = typed_into(st);
+static void query(struct item *it, struct acts *out) {
+	it->bar.waiting++;
+	push(out, ACT_BAR_QUERY, it, 0, NULL);
+}
+
+static void picked(struct state *st, struct item *it, int copy,
+                   struct acts *out) {
+	push(out, ACT_BAR_PICK, it, it->bar.pick, copy ? "copy" : "type");
+	if (st->focus == it->id)
+		push(out, ACT_UNFOCUS, NULL, 0, NULL);
+	drop(st, it->id);
+}
+
+static int choose(struct state *st, struct item *it, int copy,
+                  struct acts *out) {
+	if (it->bar.waiting) {
+		it->bar.want = copy ? WANT_COPY : WANT_TYPE;
+		return 0;
+	}
+	if (!it->bar.n)
+		return -1;
+	picked(st, it, copy, out);
+	return 0;
+}
+
+unsigned state_bar(struct state *st, unsigned client, struct acts *out) {
+	struct notice n;
+	if (st->textless)
+		return 0;
+	for (int i = 0; i < st->nitems; i++)
+		if (st->item[i].origin == ORIGIN_BAR)
+			return 0;
+	memset(&n, 0, sizeof(n));
+	n.top = 1;
+	n.urgent = 1;
+	n.weight = POLICY_WEIGHT_MAX;
+	n.noptions = 1;
+	n.life_ms = NOTICE_NEVER;
+	n.expires = NOTICE_NEVER;
+	snprintf(n.color, sizeof(n.color), "%s", STATE_ASK_COLOR);
+	struct item *it = add(st, &n);
+	if (!it)
+		return 0;
+	it->origin = ORIGIN_BAR;
+	it->src = client;
+	snprintf(it->title, sizeof(it->title), "%s", ASK_COOLBOX);
+	if (!st->locked && !st->focus) {
+		st->focus = it->id;
+		settle(st);
+		push(out, ACT_FOCUS, NULL, 0, NULL);
+	}
+	query(it, out);
+	return it->id;
+}
+
+static unsigned formed(const char *raw, size_t n, char *out, size_t size) {
+	unsigned marks = 0;
+	size_t room = size - (sizeof(STATE_ELLIPSIS) - 1);
+	ssize_t k = tsafetext_form(TSAFETEXT_COMMAND, raw, n, out, room, &marks);
+	if (k < 0)
+		out[0] = '\0';
+	else if ((size_t)k >= room)
+		strcat(out, STATE_ELLIPSIS);
+	return marks;
+}
+
+static void labels(struct bar *b, const struct wire_list *l) {
+	struct tsafetext_text texts[WIRE_LABELS];
+	unsigned marks[WIRE_LABELS];
+	b->n = l->n;
+	b->pick = 0;
+	for (int i = 0; i < l->n; i++) {
+		texts[i] = (struct tsafetext_text){l->label[i], strlen(l->label[i])};
+		b->marks[i] =
+		    formed(texts[i].s, texts[i].len, b->label[i], sizeof(b->label[i]));
+	}
+	if (tsafetext_marks(TSAFETEXT_COMMAND, texts, (size_t)l->n, marks) == 0)
+		for (int i = 0; i < l->n; i++)
+			b->marks[i] |= marks[i];
+}
+
+int state_bar_list(struct state *st, unsigned client, const struct wire_list *l,
+                   struct acts *out) {
+	struct item *it = find_src(st, ORIGIN_BAR, client);
+	if (!it)
+		return -1;
+	if (!it->bar.waiting) {
+		cancel(st, it, out);
+		return -1;
+	}
+	it->bar.waiting--;
+	labels(&it->bar, l);
+	enum bar_want want = it->bar.want;
+	if (it->bar.waiting || !want)
+		return 0;
+	it->bar.want = WANT_NONE;
+	if (it->bar.n)
+		picked(st, it, want == WANT_COPY, out);
+	return 0;
+}
+
+const char *state_bar_query(const struct state *st, unsigned client,
+                            size_t *n) {
+	struct item *it = find_src((struct state *)st, ORIGIN_BAR, client);
+	*n = it ? it->bar.qlen : 0;
+	return it ? it->bar.query : NULL;
+}
+
+unsigned state_note(struct state *st, const char *exe, const char *text) {
+	struct rule r;
+	struct notice n;
+	char body[ITEM_BODY], marks[80];
+	size_t at = 0;
+	unsigned seen = 0;
+	policy_program(&st->policy, exe, &r);
+	if (notice_dbus(&r, 0, -1, NULL, -1, 0, &n) < 0)
+		return 0;
+	struct item *it = add(st, &n);
+	if (!it)
+		return 0;
+	it->origin = ORIGIN_NOTE;
+	it->src = it->id;
+	snprintf(it->title, sizeof(it->title), "%s", ASK_COOLBOX);
+	body[0] = '\0';
+	for (const char *p = text; sizeof(body) - at > 8;) {
+		size_t line = strcspn(p, "\n");
+		if (at)
+			body[at++] = '\n';
+		seen |= formed(p, line, body + at, sizeof(body) - at);
+		at += strlen(body + at);
+		if (!p[line])
+			break;
+		p += line + 1;
+	}
+	if (seen && marked(seen, marks, sizeof(marks)) > 0)
+		snprintf(it->body, sizeof(it->body), "marked: %s\n%s", marks, body);
+	else
+		snprintf(it->body, sizeof(it->body), "%s", body);
+	return it->id;
+}
+
+int state_typing(const struct state *st) {
+	return typed_into(st) || bar_in(st);
+}
+
+static int bar_type(struct item *it, const char *s, size_t n,
+                    struct acts *out) {
+	struct bar *b = &it->bar;
+	if (b->qlen + n > WIRE_QUERY_MAX)
+		return -1;
+	for (size_t i = 0; i < n; i++)
+		if ((unsigned char)s[i] < 0x20 || s[i] == 0x7f)
+			return -1;
+	memcpy(b->query + b->qlen, s, n);
+	b->qlen += n;
+	b->query[b->qlen] = '\0';
+	query(it, out);
+	return 0;
+}
+
+int state_type(struct state *st, const char *s, size_t n, struct acts *out) {
+	struct item *it = bar_in(st);
+	if (it)
+		return bar_type(it, s, n, out);
+	it = typed_into(st);
 	if (!it)
 		return -1;
 	if (st->field.owner != it->id) {
 		field_wipe(&st->field);
 		st->field.owner = it->id;
 	}
-	return field_type(&st->field, s, n);
+	return field_type(&st->field, it->ask.input, s, n);
 }
 
-int state_erase(struct state *st) {
-	struct item *it = typed_into(st);
+int state_erase(struct state *st, struct acts *out) {
+	struct item *it = bar_in(st);
+	if (it) {
+		struct bar *b = &it->bar;
+		if (!b->qlen)
+			return -1;
+		do
+			b->qlen--;
+		while (b->qlen && ((unsigned char)b->query[b->qlen] & 0xc0) == 0x80);
+		b->query[b->qlen] = '\0';
+		query(it, out);
+		return 0;
+	}
+	it = typed_into(st);
 	if (!it || st->field.owner != it->id)
 		return -1;
 	return field_erase(&st->field);
 }
 
+int state_tab(struct state *st, struct acts *out) {
+	struct item *it = bar_in(st);
+	return it ? choose(st, it, 1, out) : -1;
+}
+
+int state_move(struct state *st, int by) {
+	struct item *it = bar_in(st);
+	if (!it || !it->bar.n)
+		return 0;
+	int was = it->bar.pick, to = was + by;
+	it->bar.pick = to < 0 ? 0 : to >= it->bar.n ? it->bar.n - 1 : to;
+	return it->bar.pick != was;
+}
+
 int state_enter(struct state *st, struct acts *out) {
+	struct item *bar = bar_in(st);
+	if (bar)
+		return choose(st, bar, 0, out);
 	struct item *it = typed_into(st);
 	if (!it)
 		return -1;
 	if (st->field.owner != it->id)
 		field_wipe(&st->field);
+	if (it->ask.input == INPUT_WORDS && st->field.len &&
+	    st->field.text[st->field.len - 1] == ' ')
+		st->field.text[--st->field.len] = '\0';
 	st->field.owner = 0;
 	push(out, ACT_ASK_SECRET, it, 0, NULL);
 	push(out, ACT_UNFOCUS, NULL, 0, NULL);
@@ -384,7 +607,7 @@ void state_attend(struct state *st, struct acts *out) {
 		push(out, ACT_FOCUS, NULL, 0, NULL);
 		return;
 	}
-	if (it->origin == ORIGIN_ASK)
+	if (it->origin == ORIGIN_ASK || it->origin == ORIGIN_BAR)
 		push(out, ACT_ASK_CANCEL, it, 0, NULL);
 	if (it->origin == ORIGIN_DBUS)
 		push(out, ACT_DBUS_CLOSED, it, DBUS_DISMISSED, NULL);
@@ -393,6 +616,13 @@ void state_attend(struct state *st, struct acts *out) {
 
 int state_answer(struct state *st, int n, struct acts *out) {
 	struct item *it = st->focus ? find(st, st->focus) : NULL;
+	if (it && !st->locked && it->origin == ORIGIN_BAR) {
+		if (it->bar.waiting || n < 1 || n > it->bar.n)
+			return -1;
+		it->bar.pick = n - 1;
+		picked(st, it, 0, out);
+		return 0;
+	}
 	if (!it || st->locked || n < 1 || n > it->noptions)
 		return -1;
 	if (it->origin == ORIGIN_ASK) {
@@ -428,10 +658,8 @@ void state_escape(struct state *st, struct acts *out) {
 	struct item *it = st->focus ? find(st, st->focus) : NULL;
 	if (!st->focus)
 		return;
-	if (it && it->origin == ORIGIN_ASK) {
-		push(out, ACT_ASK_CANCEL, it, 0, NULL);
-		push(out, ACT_UNFOCUS, NULL, 0, NULL);
-		drop(st, it->id);
+	if (it && (it->origin == ORIGIN_ASK || it->origin == ORIGIN_BAR)) {
+		cancel(st, it, out);
 		return;
 	}
 	st->focus = 0;
@@ -441,6 +669,8 @@ void state_escape(struct state *st, struct acts *out) {
 
 void state_lock(struct state *st, int locked, int64_t now, struct acts *out) {
 	st->locked = locked;
+	for (int i = 0; locked && i < st->nitems; i++)
+		st->item[i].bar.want = WANT_NONE;
 	if (locked && st->focus) {
 		st->focus = 0;
 		push(out, ACT_UNFOCUS, NULL, 0, NULL);
